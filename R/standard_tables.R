@@ -9470,3 +9470,52 @@ expected_and_completed_assessments <- function(analytic, expected = "three_d_cam
 
   return(vis)
 }
+
+
+#' Wound bioburden at definitive closure
+#'
+#' @description
+#' Open (pooled) table of the culture result for the study tissue sample taken
+#' at definitive wound closure, among enrolled participants: Positive (with the
+#' number of organisms detected: 1, 2, 3 or more), Negative, Not tested and
+#' Missing. N (% of enrolled). Built for the SEXTANT SAP (section 10.4).
+#'
+#' @param analytic analytic dataset with study_id, enrolled, dwc_culture_result,
+#' dwc_culture_num_organisms
+#'
+#' @return html table
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' bioburden_culture_results(analytic)
+#' }
+bioburden_culture_results <- function(analytic) {
+  bioburden_rows <- function(df) {
+    n_org <- suppressWarnings(as.numeric(df$dwc_culture_num_organisms))
+    pos <- df$dwc_culture_result == "Positive"
+    tibble(
+      label = c("Positive", "1 organism", "2 organisms", "3 or more organisms",
+                "Negative", "Not tested", "Missing"),
+      n = c(sum(pos, na.rm = TRUE),
+            sum(pos & n_org == 1, na.rm = TRUE),
+            sum(pos & n_org == 2, na.rm = TRUE),
+            sum(pos & n_org >= 3, na.rm = TRUE),
+            sum(df$dwc_culture_result == "Negative", na.rm = TRUE),
+            sum(df$dwc_culture_result == "Not tested", na.rm = TRUE),
+            sum(is.na(df$dwc_culture_result)))
+    )
+  }
+
+  df <- analytic %>% filter(enrolled)
+  tot <- nrow(df)
+
+  out <- bioburden_rows(df) %>%
+    transmute(`Culture at Definitive Closure` = label,
+              `N (% Enrolled)` = format_count_percent(n, tot))
+
+  table <- kable(out, format = "html", align = "l") %>%
+    kable_styling("striped", full_width = FALSE, position = "left") %>%
+    add_indent(2:4)
+  return(table)
+}

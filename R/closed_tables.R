@@ -8430,3 +8430,255 @@ closed_qualitative_review_summary <- function(analytic, review_construct = "appe
   qualitative_review_table(grouped, visit_field, group_col = "treatment_arm",
                            footnotes = c("Reviewer findings per image, counted by visit and treatment arm; participants may contribute several locations."))
 }
+
+
+#' Wound bioburden at definitive closure by treatment group
+#'
+#' @description
+#' Closed version of bioburden_culture_results(): the same rows for each
+#' treatment arm, with a chi-square test (Fisher's exact test when any expected
+#' count is under 5) comparing the proportion of positive cultures among tested
+#' participants, and a second test comparing the number of organisms (1, 2, 3 or
+#' more) among positive cultures. Built for the SEXTANT SAP (section 10.4).
+#'
+#' @param analytic analytic dataset with study_id, enrolled, treatment_arm,
+#' dwc_culture_result, dwc_culture_num_organisms
+#'
+#' @return html table
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' closed_bioburden_culture_results(analytic)
+#' }
+closed_bioburden_culture_results <- function(analytic) {
+  confirm_stability_of_related_visual('bioburden_culture_results', 'e877395ee2a100b2a8d8e011ae486cb1')
+
+  format_p <- function(p) {
+    ifelse(is.na(p), "", ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)))
+  }
+  bioburden_rows <- function(df) {
+    n_org <- suppressWarnings(as.numeric(df$dwc_culture_num_organisms))
+    pos <- df$dwc_culture_result == "Positive"
+    tibble(
+      label = c("Positive", "1 organism", "2 organisms", "3 or more organisms",
+                "Negative", "Not tested", "Missing"),
+      n = c(sum(pos, na.rm = TRUE),
+            sum(pos & n_org == 1, na.rm = TRUE),
+            sum(pos & n_org == 2, na.rm = TRUE),
+            sum(pos & n_org >= 3, na.rm = TRUE),
+            sum(df$dwc_culture_result == "Negative", na.rm = TRUE),
+            sum(df$dwc_culture_result == "Not tested", na.rm = TRUE),
+            sum(is.na(df$dwc_culture_result)))
+    )
+  }
+  arm_test <- function(tab) {
+    if (any(dim(tab) < 2) || sum(tab) == 0) {
+      list(p = NA_real_, mark = "")
+    } else if (any(suppressWarnings(stats::chisq.test(tab, correct = FALSE)$expected) < 5)) {
+      list(p = stats::fisher.test(tab)$p.value, mark = "*")
+    } else {
+      list(p = stats::chisq.test(tab, correct = FALSE)$p.value, mark = "")
+    }
+  }
+
+  df <- analytic %>% filter(enrolled, !is.na(treatment_arm))
+  arms <- sort(unique(as.character(df$treatment_arm)))
+  if (length(arms) != 2) {
+    stop(sprintf("expected exactly two treatment_arm levels among enrolled participants, found %d (%s)",
+                 length(arms), paste(arms, collapse = ", ")))
+  }
+
+  by_arm <- lapply(arms, function(a) {
+    sub <- df %>% filter(treatment_arm == a)
+    bioburden_rows(sub) %>% transmute(label, !!a := format_count_percent(n, nrow(sub)))
+  })
+  merged <- Reduce(function(x, y) left_join(x, y, by = "label"), by_arm)
+
+  tested <- df %>% filter(dwc_culture_result %in% c("Positive", "Negative"))
+  pos_test <- arm_test(table(tested$treatment_arm, tested$dwc_culture_result))
+
+  positive <- df %>%
+    filter(dwc_culture_result == "Positive", !is.na(dwc_culture_num_organisms)) %>%
+    mutate(n_org = ifelse(as.numeric(dwc_culture_num_organisms) >= 3, "3+", as.character(dwc_culture_num_organisms)))
+  org_test <- arm_test(table(positive$treatment_arm, positive$n_org))
+
+  out <- merged %>%
+    mutate(`P-value` = case_when(
+      label == "Positive" ~ paste0(format_p(pos_test$p), pos_test$mark),
+      label == "1 organism" ~ paste0(format_p(org_test$p), org_test$mark),
+      TRUE ~ ""
+    )) %>%
+    select(label, all_of(arms), `P-value`)
+  colnames(out) <- c("Culture at Definitive Closure", rep("N (% Enrolled)", length(arms)), "P-value")
+
+  header <- c(" " = 1, setNames(rep(1, length(arms)), arms), " " = 1)
+
+  table <- kable(out, format = "html", align = "l") %>%
+    kable_styling("striped", full_width = FALSE, position = "left") %>%
+    add_header_above(header) %>%
+    add_indent(2:4) %>%
+    add_footnote(c("P-value for Positive: positive vs negative culture among tested participants.",
+                   "P-value for organisms: number of organisms (1, 2, 3+) among positive cultures.",
+                   "Chi-square test; * marks Fisher's exact test, used when an expected count is under 5."),
+                 notation = "number")
+  return(table)
+}
+
+
+#' Adjusted odds of a positive culture at definitive closure
+#'
+#' @description
+#' Logistic regression of a positive culture at definitive closure (among tested
+#' enrolled participants: Positive vs Negative) on treatment arm plus the
+#' baseline covariates that show imbalance by arm. The first arm label in sort
+#' order is compared with the second (the reference). Covariates whose values
+#' are all numbers enter as numbers, the rest as factors. Reports odds ratio,
+#' 95% Wald confidence interval and p-value for each model term. Built for the
+#' SEXTANT SAP (section 10.4).
+#'
+#' @param analytic analytic dataset with study_id, enrolled, treatment_arm,
+#' dwc_culture_result and every covariate in adjust_for
+#' @param adjust_for character vector of covariate constructs (default none)
+#'
+#' @return html table
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' closed_bioburden_logit_table(analytic, adjust_for = c("tobacco_use", "iss"))
+#' }
+closed_bioburden_logit_table <- function(analytic, adjust_for = c()) {
+  format_p <- function(p) {
+    ifelse(is.na(p), "", ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)))
+  }
+
+  missing_cols <- setdiff(adjust_for, names(analytic))
+  if (length(missing_cols) > 0) {
+    stop("covariates not in the analytic dataset: ", paste(missing_cols, collapse = ", "))
+  }
+
+  enrolled_df <- analytic %>% filter(enrolled, !is.na(treatment_arm))
+  arms <- sort(unique(as.character(enrolled_df$treatment_arm)))
+  if (length(arms) != 2) {
+    stop(sprintf("expected exactly two treatment_arm levels among enrolled participants, found %d (%s)",
+                 length(arms), paste(arms, collapse = ", ")))
+  }
+
+  df <- enrolled_df %>%
+    filter(dwc_culture_result %in% c("Positive", "Negative")) %>%
+    mutate(positive = as.integer(dwc_culture_result == "Positive"),
+           arm = factor(treatment_arm, levels = rev(arms)))
+
+  for (cv in adjust_for) {
+    num <- suppressWarnings(as.numeric(df[[cv]]))
+    df[[cv]] <- if (all(is.na(num) == is.na(df[[cv]]))) num else factor(df[[cv]])
+  }
+
+  fml <- stats::as.formula(paste("positive ~ arm", paste(c("", adjust_for), collapse = " + ")))
+  fit <- stats::glm(fml, data = df, family = stats::binomial())
+  co <- summary(fit)$coefficients
+  co <- co[rownames(co) != "(Intercept)", , drop = FALSE]
+
+  est <- co[, "Estimate"]
+  se <- co[, "Std. Error"]
+  term <- rownames(co)
+  term <- ifelse(term == paste0("arm", arms[1]), paste0(arms[1], " vs ", arms[2]), term)
+  n_model <- nrow(stats::model.frame(fit))
+
+  out <- tibble(
+    Term = term,
+    `Odds Ratio` = sprintf("%.2f", exp(est)),
+    `95% CI` = sprintf("%.2f to %.2f", exp(est - 1.96 * se), exp(est + 1.96 * se)),
+    `P-value` = format_p(co[, "Pr(>|z|)"])
+  )
+
+  table <- kable(out, format = "html", align = "l") %>%
+    kable_styling("striped", full_width = FALSE, position = "left") %>%
+    add_footnote(c(sprintf("Logistic regression of a positive culture among %d tested enrolled participants (%d positive).",
+                           n_model, sum(df$positive, na.rm = TRUE)),
+                   if (length(adjust_for) == 0) "Unadjusted: no imbalanced covariates were given." else
+                     paste("Adjusted for:", paste(adjust_for, collapse = ", "))),
+                 notation = "number")
+  return(table)
+}
+
+
+#' Non-inferiority of a binary safety outcome
+#'
+#' @description
+#' Proportion of enrolled participants with the safety event in each arm, the
+#' difference (first arm in sort order minus second), its two-sided 95% Wald
+#' confidence interval, and a one-tailed p-value for the null hypothesis of
+#' inferiority (difference >= margin). The first arm is non-inferior when the
+#' upper confidence limit is at or below the margin. Participants with a missing
+#' outcome are left out and counted in a footnote. Pass a filtered dataset for a
+#' per-protocol sensitivity analysis. Built for the SEXTANT SAP (sections 10.5
+#' and 10.7).
+#'
+#' @param analytic analytic dataset with study_id, enrolled, treatment_arm and
+#' outcome_construct
+#' @param outcome_construct Boolean construct, TRUE when the safety event occurred
+#' @param margin non-inferiority margin on the risk-difference scale (default 0.10)
+#' @param population_label text for the footnote naming the population
+#'
+#' @return html table
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' closed_safety_noninferiority_table(analytic, "abx_related_sae", margin = 0.10)
+#' }
+closed_safety_noninferiority_table <- function(analytic, outcome_construct, margin = 0.10,
+                                               population_label = "Intent-to-treat") {
+  format_p <- function(p) {
+    ifelse(is.na(p), "", ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)))
+  }
+
+  if (!(outcome_construct %in% names(analytic))) {
+    stop("outcome construct not in the analytic dataset: ", outcome_construct)
+  }
+
+  df <- analytic %>%
+    filter(enrolled, !is.na(treatment_arm)) %>%
+    mutate(event = as.logical(.data[[outcome_construct]]))
+  arms <- sort(unique(as.character(df$treatment_arm)))
+  if (length(arms) != 2) {
+    stop(sprintf("expected exactly two treatment_arm levels among enrolled participants, found %d (%s)",
+                 length(arms), paste(arms, collapse = ", ")))
+  }
+  n_missing <- sum(is.na(df$event))
+  df <- df %>% filter(!is.na(event))
+
+  a <- df %>% filter(treatment_arm == arms[1])
+  b <- df %>% filter(treatment_arm == arms[2])
+  p1 <- mean(a$event)
+  p2 <- mean(b$event)
+  diff <- p1 - p2
+  se <- sqrt(p1 * (1 - p1) / nrow(a) + p2 * (1 - p2) / nrow(b))
+  lo <- diff - 1.96 * se
+  hi <- diff + 1.96 * se
+  p_inferior <- if (se > 0) stats::pnorm((diff - margin) / se) else NA_real_
+
+  out <- tibble(
+    Measure = c(paste0(arms[1], ": events / N (%)"), paste0(arms[2], ": events / N (%)"),
+                paste0("Difference (", arms[1], " - ", arms[2], ")"), "Two-sided 95% CI",
+                "Non-inferiority margin", "Upper CI limit <= margin",
+                "One-tailed p-value (H0: inferior)"),
+    Value = c(paste0(sum(a$event), " / ", nrow(a), " (", sprintf("%.1f%%", 100 * p1), ")"),
+              paste0(sum(b$event), " / ", nrow(b), " (", sprintf("%.1f%%", 100 * p2), ")"),
+              sprintf("%.1f%%", 100 * diff),
+              sprintf("%.1f%% to %.1f%%", 100 * lo, 100 * hi),
+              sprintf("%.1f%%", 100 * margin),
+              ifelse(hi <= margin, "Yes", "No"),
+              format_p(p_inferior))
+  )
+
+  table <- kable(out, format = "html", align = "l") %>%
+    kable_styling("striped", full_width = FALSE, position = "left") %>%
+    add_footnote(c(paste0(population_label, " population, enrolled participants. Outcome: ", outcome_construct, "."),
+                   paste0(n_missing, " participant(s) with a missing outcome are not included."),
+                   "Wald interval for the difference in proportions; one-tailed z-test of difference >= margin."),
+                 notation = "number")
+  return(table)
+}
