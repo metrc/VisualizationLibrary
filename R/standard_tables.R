@@ -6652,7 +6652,7 @@ pathogen_characteristics <- function(analytic){
            deep_ssi_any_gram_positive, deep_ssi_polymicrobrial, deep_ssi_no_growth)
   
   ids <- tibble(
-    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobrial infection",
+    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobial infection",
                         "Culture negative", "Missing"),
     `N (% Enrolled)` = c(format_count_percent(sum(cons$deep_ssi_any_gram_positive, na.rm=TRUE), enrolled_tot),
                          format_count_percent(sum(cons$deep_ssi_any_gram_negative, na.rm=TRUE), enrolled_tot),
