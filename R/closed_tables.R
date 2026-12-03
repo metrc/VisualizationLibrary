@@ -4651,7 +4651,7 @@ closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days
 #' \dontrun{
 #' }
 closed_pathogen_characteristics <- function(analytic){
-  confirm_stability_of_related_visual('pathogen_characteristics', '6ae6e920470e1c377c615a554d1cb34c')
+  confirm_stability_of_related_visual('pathogen_characteristics', '9345f25988dacdb135e795c1e2ab2201')
 
   inner_analytic <- analytic %>% filter(enrolled == TRUE)
   enrolled_tot <- nrow(inner_analytic)
@@ -4673,31 +4673,31 @@ closed_pathogen_characteristics <- function(analytic){
   cons_b <- cons_full %>% filter(treatment_arm=='Group B')
   
   ids_full <- tibble(
-    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobrial infection",
+    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobial infection",
                         "Culture negative", "Missing"),
     `N (% Enrolled)` = c(format_count_percent(sum(cons_full$deep_ssi_any_gram_positive, na.rm=TRUE), enrolled_tot),
                          format_count_percent(sum(cons_full$deep_ssi_any_gram_negative, na.rm=TRUE), enrolled_tot),
                          format_count_percent(sum(cons_full$deep_ssi_polymicrobrial, na.rm=TRUE), enrolled_tot),
-                         format_count_percent(sum(cons_full$no_growth, na.rm=TRUE), enrolled_tot),
+                         format_count_percent(sum(cons_full$deep_ssi_no_growth, na.rm=TRUE), enrolled_tot),
                          format_count_percent(nrow(long_dssi_full %>% filter(is.na(id))), enrolled_tot))
   )
   ids_a <- tibble(
-    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobrial infection",
+    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobial infection",
                         "Culture negative", "Missing"),
     `N (% Enrolled)` = c(format_count_percent(sum(cons_a$deep_ssi_any_gram_positive, na.rm=TRUE), a_tot),
                          format_count_percent(sum(cons_a$deep_ssi_any_gram_negative, na.rm=TRUE), a_tot),
                          format_count_percent(sum(cons_a$deep_ssi_polymicrobrial, na.rm=TRUE), a_tot),
-                         format_count_percent(sum(cons_a$no_growth, na.rm=TRUE), a_tot),
+                         format_count_percent(sum(cons_a$deep_ssi_no_growth, na.rm=TRUE), a_tot),
                          format_count_percent(nrow(long_dssi_a %>% filter(is.na(id))), a_tot))
   )
   ids_b <- tibble(
-    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobrial infection",
+    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobial infection",
                         "Culture negative", "Missing"),
     `N (% Enrolled)` = c(format_count_percent(sum(cons_b$deep_ssi_any_gram_positive, na.rm=TRUE), b_tot),
                          format_count_percent(sum(cons_b$deep_ssi_any_gram_negative, na.rm=TRUE), b_tot),
                          format_count_percent(sum(cons_b$deep_ssi_polymicrobrial, na.rm=TRUE), b_tot),
-                         format_count_percent(sum(cons_b$no_growth, na.rm=TRUE), b_tot),
-                         format_count_percent(nrow(long_dssi_a %>% filter(is.na(id))), b_tot))
+                         format_count_percent(sum(cons_b$deep_ssi_no_growth, na.rm=TRUE), b_tot),
+                         format_count_percent(nrow(long_dssi_b %>% filter(is.na(id))), b_tot))
   )
   
   top_microbes_full <- long_dssi_full %>%

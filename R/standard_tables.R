@@ -6657,7 +6657,7 @@ pathogen_characteristics <- function(analytic){
     `N (% Enrolled)` = c(format_count_percent(sum(cons$deep_ssi_any_gram_positive, na.rm=TRUE), enrolled_tot),
                          format_count_percent(sum(cons$deep_ssi_any_gram_negative, na.rm=TRUE), enrolled_tot),
                          format_count_percent(sum(cons$deep_ssi_polymicrobrial, na.rm=TRUE), enrolled_tot),
-                         format_count_percent(sum(cons$no_growth, na.rm=TRUE), enrolled_tot),
+                         format_count_percent(sum(cons$deep_ssi_no_growth, na.rm=TRUE), enrolled_tot),
                          format_count_percent(nrow(long_dssi %>% filter(is.na(id))), enrolled_tot))
   )
   
