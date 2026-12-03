@@ -7161,6 +7161,7 @@ closed_arms_with_fake <- function(arm_values, context = "") {
     stop(sprintf("expected exactly two treatment_arm levels%s, found %d (%s)",
                  context, length(arms), paste(arms, collapse = ", ")))
   }
+  
   list(arms = arms, fake_arm_added = !is.null(fake_arm), fake_arm = fake_arm)
 }
 
@@ -8429,4 +8430,178 @@ closed_qualitative_review_summary <- function(analytic, review_construct = "appe
                 images_adequate = sum(.data[[quality_field]] %in% "Adequate"), .groups = "drop"))
   qualitative_review_table(grouped, visit_field, group_col = "treatment_arm",
                            footnotes = c("Reviewer findings per image, counted by visit and treatment arm; participants may contribute several locations."))
+}
+
+
+
+#' Closed Patient Outcomes Score Table
+#'
+#' @description
+#' Closed (by treatment arm) version of patient_outcomes_score_table. For DASH, BPI Pain Interference,
+#' BPI Pain Severity and PSQ-18 Overall it shows the mean (SD) per arm at 4 Week, 3 Month, 6 Month and
+#' 12 Month, plus the difference in means (first arm minus second arm) with a 95% confidence interval.
+#'
+#' The confidence interval is a Welch two-sample t interval (unequal variances), the same interval
+#' t.test(first_arm, second_arm)$conf.int gives, computed with base R. It is left blank when either
+#' arm has fewer than 2 scores at that event.
+#'
+#' The PEG arm is shown first. With only one arm in the data, the missing arm's column and the
+#' difference column are filled with ".".
+#'
+#' Column headers show the number of enrolled patients in each arm. Each measure's header shows, per arm,
+#' the number of enrolled patients with at least one score for that measure.
+#'
+#' @param analytic This is the analytic data set
+#'
+#' @return html table
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' closed_patient_outcomes_score_table(analytic)
+#' }
+closed_patient_outcomes_score_table <- function(analytic){
+  confirm_stability_of_related_visual('patient_outcomes_score_table', '3ac4e582c3ed6a5dcd7fa0710c72407d')
+  
+  # The two arm labels come from treatment_arm. With only one arm, a fake arm is added
+  # and its column is filled with "." at the end. The PEG arm is moved to the first column.
+  arm_info <- closed_arms_with_fake(analytic$treatment_arm)
+  arms <- arm_info$arms
+  fake_arm_added <- arm_info$fake_arm_added
+  fake_arm <- arm_info$fake_arm
+  arms <- c(arms[str_detect(arms, "PEG")], arms[!str_detect(arms, "PEG")])
+  
+  event_levels <- c("4 Week", "3 Month", "6 Month", "12 Month")
+  measure_levels <- c("DASH", "BPI - Pain Interference", "BPI - Pain Severity", "PSQ-18")
+  
+  enrolled <- analytic %>%
+    filter(enrolled %in% TRUE)
+  
+  arm_ids <- enrolled %>%
+    select(study_id, treatment_arm)
+  
+  #mode "none" returns the unzipped long file so we can tie it to an arm and run the analysis
+  dash_raw <- generic_long_file_unzip(analytic, construct = "dash_scores", column_names = c("event", "value"),
+                                      group_col = "event", target_col = "value", mode = "none") %>%
+    mutate(measure = "DASH")
+  
+  #every bpi answer carries a copy of its score, so one answer per type is kept to count each score once
+  interference_raw <- generic_long_file_unzip(analytic, construct = "bpi_scores", column_names = c("event", "type", "name", "response", "value"),
+                                              group_col = "event", target_col = "value", mode = "none",
+                                              filter_cols = c(type = "Interference", name = "General activity")) %>%
+    mutate(measure = "BPI - Pain Interference")
+  
+  severity_raw <- generic_long_file_unzip(analytic, construct = "bpi_scores", column_names = c("event", "type", "name", "response", "value"),
+                                          group_col = "event", target_col = "value", mode = "none",
+                                          filter_cols = c(type = "Severity", name = "Worst pain")) %>%
+    mutate(measure = "BPI - Pain Severity")
+  
+  psq_raw <- generic_long_file_unzip(analytic, construct = "psq_scores", column_names = c("event", "score", "value"),
+                                     group_col = "event", target_col = "value", mode = "none",
+                                     filter_cols = c(score = "Overall")) %>%
+    mutate(measure = "PSQ-18")
+  
+  #one row per enrolled patient, measure and event with a numeric score and the patient's arm
+  scores <- bind_rows(dash_raw, interference_raw, severity_raw, psq_raw) %>%
+    select(study_id, measure, event, value) %>%
+    inner_join(arm_ids, by = "study_id") %>%
+    filter(event %in% event_levels & treatment_arm %in% arms) %>%
+    mutate(value = suppressWarnings(as.numeric(value))) %>%
+    filter(!is.na(value))
+  
+  #mean (SD) per measure, event and arm, one column per arm
+  mean_df <- scores %>%
+    group_by(measure, event, treatment_arm) %>%
+    summarize(value = format_mean_sd(value), .groups = "drop") %>%
+    pivot_wider(names_from = treatment_arm, values_from = value)
+  
+  #an arm without any scores (or the fake arm) gets no column from pivot_wider
+  if(!arms[1] %in% colnames(mean_df)){
+    mean_df <- mean_df %>%
+      mutate(!!arms[1] := NA_character_)
+  }
+  if(!arms[2] %in% colnames(mean_df)){
+    mean_df <- mean_df %>%
+      mutate(!!arms[2] := NA_character_)
+  }
+  
+  #difference in means (first arm minus second arm) with a Welch 95% CI, the same interval t.test() gives
+  arm_stats <- scores %>%
+    group_by(measure, event, treatment_arm) %>%
+    summarize(n_arm = n(), mean_arm = mean(value), sd_arm = sd(value), .groups = "drop")
+  
+  a_stats <- arm_stats %>%
+    filter(treatment_arm == arms[1]) %>%
+    select(measure, event, n_a = n_arm, mean_a = mean_arm, sd_a = sd_arm)
+  
+  b_stats <- arm_stats %>%
+    filter(treatment_arm == arms[2]) %>%
+    select(measure, event, n_b = n_arm, mean_b = mean_arm, sd_b = sd_arm)
+  
+  diff_df <- inner_join(a_stats, b_stats, by = c("measure", "event")) %>%
+    filter(n_a >= 2 & n_b >= 2) %>%
+    mutate(se = sqrt(sd_a^2 / n_a + sd_b^2 / n_b)) %>%
+    filter(se > 0) %>%
+    mutate(welch_df = se^4 / ((sd_a^2 / n_a)^2 / (n_a - 1) + (sd_b^2 / n_b)^2 / (n_b - 1))) %>%
+    mutate(diff = mean_a - mean_b) %>%
+    mutate(lower = diff - qt(0.975, welch_df) * se) %>%
+    mutate(upper = diff + qt(0.975, welch_df) * se) %>%
+    mutate(difference = paste0(trimws(format(round(diff, 1), nsmall = 1)), ' (',
+                               trimws(format(round(lower, 1), nsmall = 1)), ', ',
+                               trimws(format(round(upper, 1), nsmall = 1)), ')')) %>%
+    select(measure, event, difference)
+  
+  #every measure gets all four events, blank where no one has a score
+  table_df <- mean_df %>%
+    left_join(diff_df, by = c("measure", "event")) %>%
+    select(measure, event, all_of(arms), difference) %>%
+    complete(measure = measure_levels, event = event_levels) %>%
+    mutate(across(c(all_of(arms), difference), ~ replace_na(.x, ""))) %>%
+    arrange(factor(measure, levels = measure_levels), factor(event, levels = event_levels))
+  
+  if (fake_arm_added) {
+    table_df[[fake_arm]] <- "."
+    table_df$difference <- "."
+  }
+  
+  #column n is enrolled patients per arm, measure n is enrolled patients in the arm with at least one of its scores
+  a_enrolled <- enrolled %>%
+    filter(treatment_arm == arms[1])
+  
+  b_enrolled <- enrolled %>%
+    filter(treatment_arm == arms[2])
+  
+  measure_n_a <- c(
+    sum(!is.na(a_enrolled$dash_scores)),
+    sum(str_detect(a_enrolled$bpi_scores, "Interference"), na.rm = TRUE),
+    sum(str_detect(a_enrolled$bpi_scores, "Severity"), na.rm = TRUE),
+    sum(str_detect(a_enrolled$psq_scores, "Overall"), na.rm = TRUE)
+  )
+  
+  measure_n_b <- c(
+    sum(!is.na(b_enrolled$dash_scores)),
+    sum(str_detect(b_enrolled$bpi_scores, "Interference"), na.rm = TRUE),
+    sum(str_detect(b_enrolled$bpi_scores, "Severity"), na.rm = TRUE),
+    sum(str_detect(b_enrolled$psq_scores, "Overall"), na.rm = TRUE)
+  )
+  
+  #each measure is always four rows, one per event
+  index_vec <- c(4, 4, 4, 4)
+  names(index_vec) <- paste0(measure_levels, ' (', arms[1], '=', measure_n_a, ', ', arms[2], '=', measure_n_b, '), mean (SD)')
+  
+  header_names <- c('',
+                    paste0(arms[1], '<br>(n=', nrow(a_enrolled), ')'),
+                    paste0(arms[2], '<br>(n=', nrow(b_enrolled), ')'),
+                    'Difference<br>(95% CI)')
+  
+  vis <- table_df %>%
+    select(event, all_of(arms), difference) %>%
+    kable(format="html", escape = FALSE, align=c('l', 'r', 'r', 'r'), col.names = header_names,
+          table.attr = "style='width:100% !important;'") %>%
+    add_indent(c(seq(nrow(table_df)))) %>%
+    row_spec(c(1, 5, 9, 13), extra_css = "border-top: 1px solid") %>%
+    pack_rows(index = index_vec, label_row_css = "text-align:left", escape = FALSE) %>%
+    kable_styling("striped", full_width = T, position="left")
+  
+  return(vis)
 }
