@@ -898,3 +898,111 @@ closed_effect_forest <- function(analyses) {
     ggplot2::theme_minimal(base_size = 12)
   ggplot_img_tag(p, 8, 1.5 + 0.45 * nrow(fr), "Forest plot of between-arm differences in change")
 }
+
+
+#' Kaplan-Meier curves by treatment group
+#'
+#' @description
+#' Kaplan-Meier curves of the cumulative probability of the outcome for each arm
+#' from day 0 to outcome_length, with the log-rank p-value on the plot and a
+#' number-at-risk table below it. Uses the same event coding as
+#' closed_survival_analysis_kaplan_meier(): type "event" = 1, "check" = 0,
+#' anything else dropped; events after outcome_length are censored there, and
+#' zero-day events are dropped when remove_zero_day_events is TRUE. Built for
+#' the SEXTANT SAP (section 10.3). The caption belongs to the calling report via
+#' VisualizationTools::figure().
+#'
+#' @param analytic analytic dataset with study_id, enrolled, treatment_arm and
+#' the type and days constructs
+#' @param type_construct outcome type construct ("event" / "check")
+#' @param days_construct days-to-outcome construct
+#' @param outcome_length follow-up window in days
+#' @param outcome_label label for the y-axis
+#' @param remove_zero_day_events drop events on day 0 (default TRUE)
+#' @param risk_times days at which to show the number at risk
+#'
+#' @return An HTML img tag with the figure embedded as a data URI
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' closed_kaplan_meier_curve(analytic, "deep_ssi_primary_type", "deep_ssi_primary_days", 182, "Deep SSI")
+#' }
+closed_kaplan_meier_curve <- function(analytic, type_construct, days_construct, outcome_length,
+                                      outcome_label = "Outcome", remove_zero_day_events = TRUE,
+                                      risk_times = c(0, 30, 60, 90, 120, 150, 182)) {
+  format_p <- function(p) {
+    ifelse(is.na(p), "", ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)))
+  }
+
+  enrolled_df <- analytic %>% filter(enrolled, !is.na(treatment_arm))
+  arms <- sort(unique(as.character(enrolled_df$treatment_arm)))
+  if (length(arms) != 2) {
+    stop(sprintf("expected exactly two treatment_arm levels among enrolled participants, found %d (%s)",
+                 length(arms), paste(arms, collapse = ", ")))
+  }
+
+  df <- enrolled_df %>%
+    transmute(treatment_arm,
+              type = .data[[type_construct]],
+              days = as.numeric(.data[[days_construct]])) %>%
+    mutate(outcome = case_when(type == "event" ~ 1, type == "check" ~ 0, TRUE ~ NA_real_)) %>%
+    filter(!is.na(outcome), !is.na(days))
+  if (remove_zero_day_events) {
+    df <- df %>% filter(!(outcome == 1 & days == 0))
+  }
+  df <- df %>%
+    mutate(outcome = ifelse(days > outcome_length, 0, outcome),
+           days = pmin(days, outcome_length),
+           treatment_arm = factor(treatment_arm, levels = arms))
+
+  fit <- survival::survfit(survival::Surv(days, outcome) ~ treatment_arm, data = df)
+  lr <- survival::survdiff(survival::Surv(days, outcome) ~ treatment_arm, data = df)
+  lr_p <- stats::pchisq(lr$chisq, df = length(lr$n) - 1, lower.tail = FALSE)
+
+  s <- summary(fit, censored = TRUE)
+  curve <- tibble(time = s$time, surv = s$surv, strata = sub("^treatment_arm=", "", as.character(s$strata)))
+  curve <- bind_rows(tibble(time = 0, surv = 1, strata = arms), curve) %>%
+    arrange(strata, time) %>%
+    mutate(cum_inc = 1 - surv, strata = factor(strata, levels = arms))
+
+  risk_times <- risk_times[risk_times <= outcome_length]
+  at_risk <- summary(fit, times = risk_times, extend = TRUE)
+  risk <- tibble(time = at_risk$time, n = at_risk$n.risk,
+                 strata = factor(sub("^treatment_arm=", "", as.character(at_risk$strata)), levels = arms))
+
+  colors <- c("#17365D", "#D62828")
+  p_curve <- ggplot2::ggplot(curve, ggplot2::aes(x = time, y = cum_inc, color = strata)) +
+    ggplot2::geom_step(linewidth = 1) +
+    ggplot2::scale_color_manual(values = colors, name = NULL) +
+    ggplot2::scale_x_continuous(limits = c(0, outcome_length), breaks = risk_times) +
+    ggplot2::scale_y_continuous(labels = function(x) paste0(round(100 * x), "%")) +
+    ggplot2::annotate("text", x = outcome_length * 0.02, y = Inf, vjust = 1.5, hjust = 0,
+                      label = paste("Log-rank p =", format_p(lr_p)), size = 4) +
+    ggplot2::labs(x = "Days since definitive wound closure",
+                  y = paste("Cumulative probability of", outcome_label)) +
+    ggplot2::theme_minimal(base_family = "Helvetica", base_size = 12) +
+    ggplot2::theme(panel.grid.minor = ggplot2::element_blank(), legend.position = "top")
+
+  p_risk <- ggplot2::ggplot(risk, ggplot2::aes(x = time, y = strata, label = n, color = strata)) +
+    ggplot2::geom_text(size = 3.6) +
+    ggplot2::scale_color_manual(values = colors, guide = "none") +
+    ggplot2::scale_x_continuous(limits = c(0, outcome_length), breaks = risk_times) +
+    ggplot2::scale_y_discrete(limits = rev(arms)) +
+    ggplot2::labs(x = NULL, y = NULL, title = "Number at risk") +
+    ggplot2::theme_minimal(base_family = "Helvetica", base_size = 11) +
+    ggplot2::theme(panel.grid = ggplot2::element_blank(), axis.text.x = ggplot2::element_blank(),
+                   plot.title = ggplot2::element_text(size = 11))
+
+  fig_path <- tempfile(fileext = ".png")
+  grDevices::png(fig_path, width = 9.5, height = 6.2, units = "in", res = 150, bg = "white")
+  grid::grid.newpage()
+  grid::pushViewport(grid::viewport(layout = grid::grid.layout(2, 1, heights = grid::unit(c(4.9, 1.3), "in"))))
+  print(p_curve, vp = grid::viewport(layout.pos.row = 1, layout.pos.col = 1))
+  print(p_risk, vp = grid::viewport(layout.pos.row = 2, layout.pos.col = 1))
+  grDevices::dev.off()
+  img_tag <- sprintf('<img src="data:image/png;base64,%s" style="max-width:100%%" alt="Kaplan-Meier curves by treatment group"/>',
+                     base64enc::base64encode(fig_path))
+  file.remove(fig_path)
+  return(img_tag)
+}
