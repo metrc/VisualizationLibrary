@@ -7161,6 +7161,7 @@ closed_arms_with_fake <- function(arm_values, context = "") {
     stop(sprintf("expected exactly two treatment_arm levels%s, found %d (%s)",
                  context, length(arms), paste(arms, collapse = ", ")))
   }
+  
   list(arms = arms, fake_arm_added = !is.null(fake_arm), fake_arm = fake_arm)
 }
 
@@ -8432,253 +8433,171 @@ closed_qualitative_review_summary <- function(analytic, review_construct = "appe
 }
 
 
-#' Wound bioburden at definitive closure by treatment group
+
+#' Closed Patient Outcomes Score Table
 #'
 #' @description
-#' Closed version of bioburden_culture_results(): the same rows for each
-#' treatment arm, with a chi-square test (Fisher's exact test when any expected
-#' count is under 5) comparing the proportion of positive cultures among tested
-#' participants, and a second test comparing the number of organisms (1, 2, 3 or
-#' more) among positive cultures. Built for the SEXTANT SAP (section 10.4).
+#' Closed (by treatment arm) version of patient_outcomes_score_table. For DASH, BPI Pain Interference,
+#' BPI Pain Severity and PSQ-18 Overall it shows the mean (SD) per arm at 4 Week, 3 Month, 6 Month and
+#' 12 Month, plus the difference in means (first arm - second) with a 95% confidence interval.
 #'
-#' @param analytic analytic dataset with study_id, enrolled, treatment_arm,
-#' dwc_culture_result, dwc_culture_num_organisms
+#' Welch two-sample t interval used for the confidence interval. It is left blank when either
+#' arm has fewer than 2 scores at that event.
+#'
+#' Column headers show the number of enrolled patients in each arm. Each measure's header shows, per arm,
+#' the number of enrolled patients with at least one score for that measure.
+#'
+#' @param analytic This is the analytic data set
 #'
 #' @return html table
 #' @export
 #'
 #' @examples
 #' \dontrun{
-#' closed_bioburden_culture_results(analytic)
+#' closed_patient_outcomes_score_table(analytic)
 #' }
-closed_bioburden_culture_results <- function(analytic) {
-  confirm_stability_of_related_visual('bioburden_culture_results', 'e877395ee2a100b2a8d8e011ae486cb1')
-
-  format_p <- function(p) {
-    ifelse(is.na(p), "", ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)))
+closed_patient_outcomes_score_table <- function(analytic){
+  confirm_stability_of_related_visual('patient_outcomes_score_table', '3ac4e582c3ed6a5dcd7fa0710c72407d')
+  
+  # The two arm labels come from treatment_arm. With only one arm, a fake arm is added
+  # and its column is filled with "." at the end. The PEG arm is moved to the first column.
+  arm_info <- closed_arms_with_fake(analytic$treatment_arm)
+  arms <- arm_info$arms
+  fake_arm_added <- arm_info$fake_arm_added
+  fake_arm <- arm_info$fake_arm
+  arms <- c(arms[str_detect(arms, "PEG")], arms[!str_detect(arms, "PEG")])
+  
+  event_levels <- c("4 Week", "3 Month", "6 Month", "12 Month")
+  measure_levels <- c("DASH", "BPI - Pain Interference", "BPI - Pain Severity", "PSQ-18")
+  
+  enrolled <- analytic %>%
+    filter(enrolled %in% TRUE)
+  
+  arm_ids <- enrolled %>%
+    select(study_id, treatment_arm)
+  
+  #mode "none" returns the unzipped long file so we can tie it to an arm and run the analysis
+  dash_raw <- generic_long_file_unzip(analytic, construct = "dash_scores", column_names = c("event", "value"),
+                                      group_col = "event", target_col = "value", mode = "none") %>%
+    mutate(measure = "DASH")
+  
+  #every bpi answer carries a copy of its score, so one answer per type is kept to count each score once
+  interference_raw <- generic_long_file_unzip(analytic, construct = "bpi_scores", column_names = c("event", "type", "name", "response", "value"),
+                                              group_col = "event", target_col = "value", mode = "none",
+                                              filter_cols = c(type = "Interference", name = "General activity")) %>%
+    mutate(measure = "BPI - Pain Interference")
+  
+  severity_raw <- generic_long_file_unzip(analytic, construct = "bpi_scores", column_names = c("event", "type", "name", "response", "value"),
+                                          group_col = "event", target_col = "value", mode = "none",
+                                          filter_cols = c(type = "Severity", name = "Worst pain")) %>%
+    mutate(measure = "BPI - Pain Severity")
+  
+  psq_raw <- generic_long_file_unzip(analytic, construct = "psq_scores", column_names = c("event", "score", "value"),
+                                     group_col = "event", target_col = "value", mode = "none",
+                                     filter_cols = c(score = "Overall")) %>%
+    mutate(measure = "PSQ-18")
+  
+  #one row per enrolled patient, measure and event with a numeric score and the patient's arm
+  scores <- bind_rows(dash_raw, interference_raw, severity_raw, psq_raw) %>%
+    select(study_id, measure, event, value) %>%
+    inner_join(arm_ids, by = "study_id") %>%
+    filter(event %in% event_levels & treatment_arm %in% arms) %>%
+    mutate(value = suppressWarnings(as.numeric(value))) %>%
+    filter(!is.na(value))
+  
+  #mean (SD) per measure, event and arm, one column per arm
+  mean_df <- scores %>%
+    group_by(measure, event, treatment_arm) %>%
+    summarize(value = format_mean_sd(value), .groups = "drop") %>%
+    pivot_wider(names_from = treatment_arm, values_from = value)
+  
+  #an arm without any scores (or the fake arm) gets no column from pivot_wider
+  if(!arms[1] %in% colnames(mean_df)){
+    mean_df <- mean_df %>%
+      mutate(!!arms[1] := NA_character_)
   }
-  bioburden_rows <- function(df) {
-    n_org <- suppressWarnings(as.numeric(df$dwc_culture_num_organisms))
-    pos <- df$dwc_culture_result == "Positive"
-    tibble(
-      label = c("Positive", "1 organism", "2 organisms", "3 or more organisms",
-                "Negative", "Not tested", "Missing"),
-      n = c(sum(pos, na.rm = TRUE),
-            sum(pos & n_org == 1, na.rm = TRUE),
-            sum(pos & n_org == 2, na.rm = TRUE),
-            sum(pos & n_org >= 3, na.rm = TRUE),
-            sum(df$dwc_culture_result == "Negative", na.rm = TRUE),
-            sum(df$dwc_culture_result == "Not tested", na.rm = TRUE),
-            sum(is.na(df$dwc_culture_result)))
-    )
+  if(!arms[2] %in% colnames(mean_df)){
+    mean_df <- mean_df %>%
+      mutate(!!arms[2] := NA_character_)
   }
-  arm_test <- function(tab) {
-    if (any(dim(tab) < 2) || sum(tab) == 0) {
-      list(p = NA_real_, mark = "")
-    } else if (any(suppressWarnings(stats::chisq.test(tab, correct = FALSE)$expected) < 5)) {
-      list(p = stats::fisher.test(tab)$p.value, mark = "*")
-    } else {
-      list(p = stats::chisq.test(tab, correct = FALSE)$p.value, mark = "")
-    }
+  
+  #difference in means (first arm - second) with a Welch 95% CI
+  arm_stats <- scores %>%
+    group_by(measure, event, treatment_arm) %>%
+    summarize(n_arm = n(), mean_arm = mean(value), sd_arm = sd(value), .groups = "drop")
+  
+  a_stats <- arm_stats %>%
+    filter(treatment_arm == arms[1]) %>%
+    select(measure, event, n_a = n_arm, mean_a = mean_arm, sd_a = sd_arm)
+  
+  b_stats <- arm_stats %>%
+    filter(treatment_arm == arms[2]) %>%
+    select(measure, event, n_b = n_arm, mean_b = mean_arm, sd_b = sd_arm)
+  
+  diff_df <- inner_join(a_stats, b_stats, by = c("measure", "event")) %>%
+    filter(n_a >= 2 & n_b >= 2) %>%
+    mutate(se = sqrt(sd_a^2 / n_a + sd_b^2 / n_b)) %>%
+    filter(se > 0) %>%
+    mutate(welch_df = se^4 / ((sd_a^2 / n_a)^2 / (n_a - 1) + (sd_b^2 / n_b)^2 / (n_b - 1))) %>%
+    mutate(diff = mean_a - mean_b) %>%
+    mutate(lower = diff - qt(0.975, welch_df) * se) %>%
+    mutate(upper = diff + qt(0.975, welch_df) * se) %>%
+    mutate(difference = paste0(trimws(format(round(diff, 1), nsmall = 1)), ' (',
+                               trimws(format(round(lower, 1), nsmall = 1)), ', ',
+                               trimws(format(round(upper, 1), nsmall = 1)), ')')) %>%
+    select(measure, event, difference)
+  
+  #every measure gets all four events, blank where no one has a score
+  table_df <- mean_df %>%
+    left_join(diff_df, by = c("measure", "event")) %>%
+    select(measure, event, all_of(arms), difference) %>%
+    complete(measure = measure_levels, event = event_levels) %>%
+    mutate(across(c(all_of(arms), difference), ~ replace_na(.x, ""))) %>%
+    arrange(factor(measure, levels = measure_levels), factor(event, levels = event_levels))
+  
+  if (fake_arm_added) {
+    table_df[[fake_arm]] <- "."
+    table_df$difference <- "."
   }
-
-  df <- analytic %>% filter(enrolled, !is.na(treatment_arm))
-  arms <- sort(unique(as.character(df$treatment_arm)))
-  if (length(arms) != 2) {
-    stop(sprintf("expected exactly two treatment_arm levels among enrolled participants, found %d (%s)",
-                 length(arms), paste(arms, collapse = ", ")))
-  }
-
-  by_arm <- lapply(arms, function(a) {
-    sub <- df %>% filter(treatment_arm == a)
-    bioburden_rows(sub) %>% transmute(label, !!a := format_count_percent(n, nrow(sub)))
-  })
-  merged <- Reduce(function(x, y) left_join(x, y, by = "label"), by_arm)
-
-  tested <- df %>% filter(dwc_culture_result %in% c("Positive", "Negative"))
-  pos_test <- arm_test(table(tested$treatment_arm, tested$dwc_culture_result))
-
-  positive <- df %>%
-    filter(dwc_culture_result == "Positive", !is.na(dwc_culture_num_organisms)) %>%
-    mutate(n_org = ifelse(as.numeric(dwc_culture_num_organisms) >= 3, "3+", as.character(dwc_culture_num_organisms)))
-  org_test <- arm_test(table(positive$treatment_arm, positive$n_org))
-
-  out <- merged %>%
-    mutate(`P-value` = case_when(
-      label == "Positive" ~ paste0(format_p(pos_test$p), pos_test$mark),
-      label == "1 organism" ~ paste0(format_p(org_test$p), org_test$mark),
-      TRUE ~ ""
-    )) %>%
-    select(label, all_of(arms), `P-value`)
-  colnames(out) <- c("Culture at Definitive Closure", rep("N (% Enrolled)", length(arms)), "P-value")
-
-  header <- c(" " = 1, setNames(rep(1, length(arms)), arms), " " = 1)
-
-  table <- kable(out, format = "html", align = "l") %>%
-    kable_styling("striped", full_width = FALSE, position = "left") %>%
-    add_header_above(header) %>%
-    add_indent(2:4) %>%
-    add_footnote(c("P-value for Positive: positive vs negative culture among tested participants.",
-                   "P-value for organisms: number of organisms (1, 2, 3+) among positive cultures.",
-                   "Chi-square test; * marks Fisher's exact test, used when an expected count is under 5."),
-                 notation = "number")
-  return(table)
-}
-
-
-#' Adjusted odds of a positive culture at definitive closure
-#'
-#' @description
-#' Logistic regression of a positive culture at definitive closure (among tested
-#' enrolled participants: Positive vs Negative) on treatment arm plus the
-#' baseline covariates that show imbalance by arm. The first arm label in sort
-#' order is compared with the second (the reference). Covariates whose values
-#' are all numbers enter as numbers, the rest as factors. Reports odds ratio,
-#' 95% Wald confidence interval and p-value for each model term. Built for the
-#' SEXTANT SAP (section 10.4).
-#'
-#' @param analytic analytic dataset with study_id, enrolled, treatment_arm,
-#' dwc_culture_result and every covariate in adjust_for
-#' @param adjust_for character vector of covariate constructs (default none)
-#'
-#' @return html table
-#' @export
-#'
-#' @examples
-#' \dontrun{
-#' closed_bioburden_logit_table(analytic, adjust_for = c("tobacco_use", "iss"))
-#' }
-closed_bioburden_logit_table <- function(analytic, adjust_for = c()) {
-  format_p <- function(p) {
-    ifelse(is.na(p), "", ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)))
-  }
-
-  missing_cols <- setdiff(adjust_for, names(analytic))
-  if (length(missing_cols) > 0) {
-    stop("covariates not in the analytic dataset: ", paste(missing_cols, collapse = ", "))
-  }
-
-  enrolled_df <- analytic %>% filter(enrolled, !is.na(treatment_arm))
-  arms <- sort(unique(as.character(enrolled_df$treatment_arm)))
-  if (length(arms) != 2) {
-    stop(sprintf("expected exactly two treatment_arm levels among enrolled participants, found %d (%s)",
-                 length(arms), paste(arms, collapse = ", ")))
-  }
-
-  df <- enrolled_df %>%
-    filter(dwc_culture_result %in% c("Positive", "Negative")) %>%
-    mutate(positive = as.integer(dwc_culture_result == "Positive"),
-           arm = factor(treatment_arm, levels = rev(arms)))
-
-  for (cv in adjust_for) {
-    num <- suppressWarnings(as.numeric(df[[cv]]))
-    df[[cv]] <- if (all(is.na(num) == is.na(df[[cv]]))) num else factor(df[[cv]])
-  }
-
-  fml <- stats::as.formula(paste("positive ~ arm", paste(c("", adjust_for), collapse = " + ")))
-  fit <- stats::glm(fml, data = df, family = stats::binomial())
-  co <- summary(fit)$coefficients
-  co <- co[rownames(co) != "(Intercept)", , drop = FALSE]
-
-  est <- co[, "Estimate"]
-  se <- co[, "Std. Error"]
-  term <- rownames(co)
-  term <- ifelse(term == paste0("arm", arms[1]), paste0(arms[1], " vs ", arms[2]), term)
-  n_model <- nrow(stats::model.frame(fit))
-
-  out <- tibble(
-    Term = term,
-    `Odds Ratio` = sprintf("%.2f", exp(est)),
-    `95% CI` = sprintf("%.2f to %.2f", exp(est - 1.96 * se), exp(est + 1.96 * se)),
-    `P-value` = format_p(co[, "Pr(>|z|)"])
+  
+  #column n is enrolled patients per arm, measure n is enrolled patients in the arm with at least one of its scores
+  a_enrolled <- enrolled %>%
+    filter(treatment_arm == arms[1])
+  
+  b_enrolled <- enrolled %>%
+    filter(treatment_arm == arms[2])
+  
+  measure_n_a <- c(
+    sum(!is.na(a_enrolled$dash_scores)),
+    sum(str_detect(a_enrolled$bpi_scores, "Interference"), na.rm = TRUE),
+    sum(str_detect(a_enrolled$bpi_scores, "Severity"), na.rm = TRUE),
+    sum(str_detect(a_enrolled$psq_scores, "Overall"), na.rm = TRUE)
   )
-
-  table <- kable(out, format = "html", align = "l") %>%
-    kable_styling("striped", full_width = FALSE, position = "left") %>%
-    add_footnote(c(sprintf("Logistic regression of a positive culture among %d tested enrolled participants (%d positive).",
-                           n_model, sum(df$positive, na.rm = TRUE)),
-                   if (length(adjust_for) == 0) "Unadjusted: no imbalanced covariates were given." else
-                     paste("Adjusted for:", paste(adjust_for, collapse = ", "))),
-                 notation = "number")
-  return(table)
-}
-
-
-#' Non-inferiority of a binary safety outcome
-#'
-#' @description
-#' Proportion of enrolled participants with the safety event in each arm, the
-#' difference (first arm in sort order minus second), its two-sided 95% Wald
-#' confidence interval, and a one-tailed p-value for the null hypothesis of
-#' inferiority (difference >= margin). The first arm is non-inferior when the
-#' upper confidence limit is at or below the margin. Participants with a missing
-#' outcome are left out and counted in a footnote. Pass a filtered dataset for a
-#' per-protocol sensitivity analysis. Built for the SEXTANT SAP (sections 10.5
-#' and 10.7).
-#'
-#' @param analytic analytic dataset with study_id, enrolled, treatment_arm and
-#' outcome_construct
-#' @param outcome_construct Boolean construct, TRUE when the safety event occurred
-#' @param margin non-inferiority margin on the risk-difference scale (default 0.10)
-#' @param population_label text for the footnote naming the population
-#'
-#' @return html table
-#' @export
-#'
-#' @examples
-#' \dontrun{
-#' closed_safety_noninferiority_table(analytic, "abx_related_sae", margin = 0.10)
-#' }
-closed_safety_noninferiority_table <- function(analytic, outcome_construct, margin = 0.10,
-                                               population_label = "Intent-to-treat") {
-  format_p <- function(p) {
-    ifelse(is.na(p), "", ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)))
-  }
-
-  if (!(outcome_construct %in% names(analytic))) {
-    stop("outcome construct not in the analytic dataset: ", outcome_construct)
-  }
-
-  df <- analytic %>%
-    filter(enrolled, !is.na(treatment_arm)) %>%
-    mutate(event = as.logical(.data[[outcome_construct]]))
-  arms <- sort(unique(as.character(df$treatment_arm)))
-  if (length(arms) != 2) {
-    stop(sprintf("expected exactly two treatment_arm levels among enrolled participants, found %d (%s)",
-                 length(arms), paste(arms, collapse = ", ")))
-  }
-  n_missing <- sum(is.na(df$event))
-  df <- df %>% filter(!is.na(event))
-
-  a <- df %>% filter(treatment_arm == arms[1])
-  b <- df %>% filter(treatment_arm == arms[2])
-  p1 <- mean(a$event)
-  p2 <- mean(b$event)
-  diff <- p1 - p2
-  se <- sqrt(p1 * (1 - p1) / nrow(a) + p2 * (1 - p2) / nrow(b))
-  lo <- diff - 1.96 * se
-  hi <- diff + 1.96 * se
-  p_inferior <- if (se > 0) stats::pnorm((diff - margin) / se) else NA_real_
-
-  out <- tibble(
-    Measure = c(paste0(arms[1], ": events / N (%)"), paste0(arms[2], ": events / N (%)"),
-                paste0("Difference (", arms[1], " - ", arms[2], ")"), "Two-sided 95% CI",
-                "Non-inferiority margin", "Upper CI limit <= margin",
-                "One-tailed p-value (H0: inferior)"),
-    Value = c(paste0(sum(a$event), " / ", nrow(a), " (", sprintf("%.1f%%", 100 * p1), ")"),
-              paste0(sum(b$event), " / ", nrow(b), " (", sprintf("%.1f%%", 100 * p2), ")"),
-              sprintf("%.1f%%", 100 * diff),
-              sprintf("%.1f%% to %.1f%%", 100 * lo, 100 * hi),
-              sprintf("%.1f%%", 100 * margin),
-              ifelse(hi <= margin, "Yes", "No"),
-              format_p(p_inferior))
+  
+  measure_n_b <- c(
+    sum(!is.na(b_enrolled$dash_scores)),
+    sum(str_detect(b_enrolled$bpi_scores, "Interference"), na.rm = TRUE),
+    sum(str_detect(b_enrolled$bpi_scores, "Severity"), na.rm = TRUE),
+    sum(str_detect(b_enrolled$psq_scores, "Overall"), na.rm = TRUE)
   )
-
-  table <- kable(out, format = "html", align = "l") %>%
-    kable_styling("striped", full_width = FALSE, position = "left") %>%
-    add_footnote(c(paste0(population_label, " population, enrolled participants. Outcome: ", outcome_construct, "."),
-                   paste0(n_missing, " participant(s) with a missing outcome are not included."),
-                   "Wald interval for the difference in proportions; one-tailed z-test of difference >= margin."),
-                 notation = "number")
-  return(table)
+  
+  #each measure is always four rows, one per event
+  index_vec <- c(4, 4, 4, 4)
+  names(index_vec) <- paste0(measure_levels, ' (', arms[1], '=', measure_n_a, ', ', arms[2], '=', measure_n_b, '), mean (SD)')
+  
+  header_names <- c('',
+                    paste0(arms[1], '<br>(n=', nrow(a_enrolled), ')'),
+                    paste0(arms[2], '<br>(n=', nrow(b_enrolled), ')'),
+                    'Difference<br>(95% CI)')
+  
+  vis <- table_df %>%
+    select(event, all_of(arms), difference) %>%
+    kable(format="html", escape = FALSE, align=c('l', 'r', 'r', 'r'), col.names = header_names,
+          table.attr = "style='width:100% !important;'") %>%
+    add_indent(c(seq(nrow(table_df)))) %>%
+    row_spec(c(1, 5, 9, 13), extra_css = "border-top: 1px solid") %>%
+    pack_rows(index = index_vec, label_row_css = "text-align:left", escape = FALSE) %>%
+    kable_styling("striped", full_width = T, position="left")
+  
+  return(vis)
 }
