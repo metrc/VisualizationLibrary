@@ -4651,7 +4651,7 @@ closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days
 #' \dontrun{
 #' }
 closed_pathogen_characteristics <- function(analytic){
-  confirm_stability_of_related_visual('pathogen_characteristics', '6ae6e920470e1c377c615a554d1cb34c')
+  confirm_stability_of_related_visual('pathogen_characteristics', '9345f25988dacdb135e795c1e2ab2201')
 
   inner_analytic <- analytic %>% filter(enrolled == TRUE)
   enrolled_tot <- nrow(inner_analytic)
@@ -4673,31 +4673,31 @@ closed_pathogen_characteristics <- function(analytic){
   cons_b <- cons_full %>% filter(treatment_arm=='Group B')
   
   ids_full <- tibble(
-    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobrial infection",
+    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobial infection",
                         "Culture negative", "Missing"),
     `N (% Enrolled)` = c(format_count_percent(sum(cons_full$deep_ssi_any_gram_positive, na.rm=TRUE), enrolled_tot),
                          format_count_percent(sum(cons_full$deep_ssi_any_gram_negative, na.rm=TRUE), enrolled_tot),
                          format_count_percent(sum(cons_full$deep_ssi_polymicrobrial, na.rm=TRUE), enrolled_tot),
-                         format_count_percent(sum(cons_full$no_growth, na.rm=TRUE), enrolled_tot),
+                         format_count_percent(sum(cons_full$deep_ssi_no_growth, na.rm=TRUE), enrolled_tot),
                          format_count_percent(nrow(long_dssi_full %>% filter(is.na(id))), enrolled_tot))
   )
   ids_a <- tibble(
-    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobrial infection",
+    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobial infection",
                         "Culture negative", "Missing"),
     `N (% Enrolled)` = c(format_count_percent(sum(cons_a$deep_ssi_any_gram_positive, na.rm=TRUE), a_tot),
                          format_count_percent(sum(cons_a$deep_ssi_any_gram_negative, na.rm=TRUE), a_tot),
                          format_count_percent(sum(cons_a$deep_ssi_polymicrobrial, na.rm=TRUE), a_tot),
-                         format_count_percent(sum(cons_a$no_growth, na.rm=TRUE), a_tot),
+                         format_count_percent(sum(cons_a$deep_ssi_no_growth, na.rm=TRUE), a_tot),
                          format_count_percent(nrow(long_dssi_a %>% filter(is.na(id))), a_tot))
   )
   ids_b <- tibble(
-    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobrial infection",
+    `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobial infection",
                         "Culture negative", "Missing"),
     `N (% Enrolled)` = c(format_count_percent(sum(cons_b$deep_ssi_any_gram_positive, na.rm=TRUE), b_tot),
                          format_count_percent(sum(cons_b$deep_ssi_any_gram_negative, na.rm=TRUE), b_tot),
                          format_count_percent(sum(cons_b$deep_ssi_polymicrobrial, na.rm=TRUE), b_tot),
-                         format_count_percent(sum(cons_b$no_growth, na.rm=TRUE), b_tot),
-                         format_count_percent(nrow(long_dssi_a %>% filter(is.na(id))), b_tot))
+                         format_count_percent(sum(cons_b$deep_ssi_no_growth, na.rm=TRUE), b_tot),
+                         format_count_percent(nrow(long_dssi_b %>% filter(is.na(id))), b_tot))
   )
   
   top_microbes_full <- long_dssi_full %>%
@@ -8439,14 +8439,10 @@ closed_qualitative_review_summary <- function(analytic, review_construct = "appe
 #' @description
 #' Closed (by treatment arm) version of patient_outcomes_score_table. For DASH, BPI Pain Interference,
 #' BPI Pain Severity and PSQ-18 Overall it shows the mean (SD) per arm at 4 Week, 3 Month, 6 Month and
-#' 12 Month, plus the difference in means (first arm minus second arm) with a 95% confidence interval.
+#' 12 Month, plus the difference in means (first arm - second) with a 95% confidence interval.
 #'
-#' The confidence interval is a Welch two-sample t interval (unequal variances), the same interval
-#' t.test(first_arm, second_arm)$conf.int gives, computed with base R. It is left blank when either
+#' Welch two-sample t interval used for the confidence interval. It is left blank when either
 #' arm has fewer than 2 scores at that event.
-#'
-#' The PEG arm is shown first. With only one arm in the data, the missing arm's column and the
-#' difference column are filled with ".".
 #'
 #' Column headers show the number of enrolled patients in each arm. Each measure's header shows, per arm,
 #' the number of enrolled patients with at least one score for that measure.
@@ -8525,7 +8521,7 @@ closed_patient_outcomes_score_table <- function(analytic){
       mutate(!!arms[2] := NA_character_)
   }
   
-  #difference in means (first arm minus second arm) with a Welch 95% CI, the same interval t.test() gives
+  #difference in means (first arm - second) with a Welch 95% CI
   arm_stats <- scores %>%
     group_by(measure, event, treatment_arm) %>%
     summarize(n_arm = n(), mean_arm = mean(value), sd_arm = sd(value), .groups = "drop")
