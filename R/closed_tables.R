@@ -2596,6 +2596,8 @@ closed_ih_and_dc_crossover_monitoring_by_site_cutoff_date <- function(analytic, 
 #' See expected_and_followup_visit_overall for more information.
 #'
 #' @param analytic This is the analytic data set that must include study_id, followup_data, treatment_arm
+#' @param footnotes optional footnote text added below the table
+#' @param pretty_cols optional display names for the followup period columns, applied under both arms
 #'
 #' @return html table
 #' @export
@@ -2656,9 +2658,6 @@ closed_expected_and_followup_visit_overall <- function(analytic, footnotes = NUL
       mutate(status = ifelse(status == 'Not_started', 'Not Started', status)) %>% 
       mutate(status = as.character(status))
     
-    df_empty <- data.frame('status' = c("Not Expected", "Complete", "Early", "Late", 'Missed', 'Not Started', 'Incomplete')) %>% 
-      mutate_all(as.character)
-    
     df_empty <- data.frame('status' = c("Not Expected", "Complete", "Early", "Late", 'Missed', 'Not Started', 'Incomplete'))
     
     final_raw <- left_join(df_empty, combined, by = 'status') %>% 
@@ -2710,36 +2709,30 @@ closed_expected_and_followup_visit_overall <- function(analytic, footnotes = NUL
   }
   
   a_statuses <- arm_statuses(df_a)
-  b_statuses <- arm_statuses(df_b)
-  
-  combined_statuses <- a_statuses %>%
-    rename_with(~paste0("", .x), -Status) %>%
-    inner_join(b_statuses %>%
-                 rename_with(~paste0("", .x), -Status),
-               by = "Status")
-  
-  a_cols <- colnames(a_statuses)
-  b_cols <- colnames(b_statuses)
-  
-  colnames(combined_statuses) <- c('Status', a_cols[2:length(a_cols)],
-                                   b_cols[2:length(b_cols)])
+  b_statuses <- arm_statuses(df_b) %>%
+    select(all_of(colnames(a_statuses)))
 
+  period_cols <- colnames(a_statuses)[-1]
+  if (length(pretty_cols) > 0) {
+    period_cols <- pretty_cols
+  }
+
+  combined_statuses <- a_statuses %>%
+    inner_join(b_statuses, by = "Status", suffix = c("_a", "_b"))
+  colnames(combined_statuses) <- c('Status', period_cols, period_cols)
+
+  n_periods <- length(period_cols)
   if (fake_arm_added) {
-    fake_cols <- if (fake_arm == arms[1]) seq(2, length(a_cols)) else seq(length(a_cols) + 1, ncol(combined_statuses))
+    fake_cols <- if (fake_arm == arms[1]) seq(2, n_periods + 1) else seq(n_periods + 2, ncol(combined_statuses))
     combined_statuses[, fake_cols] <- "."
   }
-  
-  
+
   vis <- kable(combined_statuses, format = "html", align = 'l') %>%
     add_indent(c(4, 5)) %>%
-    add_header_above(setNames(c(1, length(a_cols)-1, length(b_cols)-1), c(' ', arms[1], arms[2]))) %>%
+    add_header_above(setNames(c(1, n_periods, n_periods), c(' ', arms[1], arms[2]))) %>%
     kable_styling("striped", full_width = F, position = 'left')
-  
-  if (!is.null(pretty_cols)) {
-    colnames(final_last) = c('Status', pretty_cols)
-  }
-  
-  if (!is.null(footnote)) {
+
+  if (!is.null(footnotes)) {
     vis <- add_footnote(vis, footnotes)
   }
   
@@ -7146,7 +7139,18 @@ closed_arm_levels <- function(analytic) {
 #' added: "Group B", or "Group A" when the real arm is already "Group B". This assumes the
 #' arms are named Group A and Group B, not uniquely named treatment groups. Callers fill
 #' the fake arm's column with "." at the end.
-#' @noRd
+#'
+#' Exported so the arm handling of closed tables can be checked directly when debugging.
+#'
+#' @param arm_values treatment_arm values, usually analytic$treatment_arm
+#' @param context optional text added to error messages, such as the calling table's name
+#'
+#' @return A list with arms (the two sorted arm labels), fake_arm_added (logical), and
+#'   fake_arm (the added label, or NULL)
+#' @export
+#'
+#' @examples
+#' closed_arms_with_fake(c("Group A", "Group A", NA))
 closed_arms_with_fake <- function(arm_values, context = "") {
   arms <- sort(unique(stats::na.omit(as.character(arm_values))))
   if (length(arms) == 0) {
