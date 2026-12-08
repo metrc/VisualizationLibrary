@@ -12,6 +12,10 @@ closed_expected_and_followup_visit_overall(
 }
 \arguments{
 \item{analytic}{This is the analytic data set that must include study_id, followup_data, treatment_arm}
+
+\item{footnotes}{optional footnote text added below the table}
+
+\item{pretty_cols}{optional display names for the followup period columns, shown as a header above that period's two arm columns}
 }
 \value{
 html table
