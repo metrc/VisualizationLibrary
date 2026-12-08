@@ -2597,7 +2597,7 @@ closed_ih_and_dc_crossover_monitoring_by_site_cutoff_date <- function(analytic, 
 #'
 #' @param analytic This is the analytic data set that must include study_id, followup_data, treatment_arm
 #' @param footnotes optional footnote text added below the table
-#' @param pretty_cols optional display names for the followup period columns, applied under both arms
+#' @param pretty_cols optional display names for the followup period columns, each prefixed with the arm name (e.g. 'Group A: 6 Month')
 #'
 #' @return html table
 #' @export
@@ -2719,7 +2719,8 @@ closed_expected_and_followup_visit_overall <- function(analytic, footnotes = NUL
 
   combined_statuses <- a_statuses %>%
     inner_join(b_statuses, by = "Status", suffix = c("_a", "_b"))
-  colnames(combined_statuses) <- c('Status', period_cols, period_cols)
+  colnames(combined_statuses) <- c('Status', paste0(arms[1], ": ", period_cols),
+                                   paste0(arms[2], ": ", period_cols))
 
   n_periods <- length(period_cols)
   if (fake_arm_added) {
@@ -2729,7 +2730,6 @@ closed_expected_and_followup_visit_overall <- function(analytic, footnotes = NUL
 
   vis <- kable(combined_statuses, format = "html", align = 'l') %>%
     add_indent(c(4, 5)) %>%
-    add_header_above(setNames(c(1, n_periods, n_periods), c(' ', arms[1], arms[2]))) %>%
     kable_styling("striped", full_width = F, position = 'left')
 
   if (!is.null(footnotes)) {
