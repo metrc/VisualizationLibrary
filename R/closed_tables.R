@@ -8854,3 +8854,269 @@ closed_patient_outcomes_score_table <- function(analytic){
   
   return(vis)
 }
+
+
+#' Closed Generic Long File Unzip
+#'
+#' @description
+#' Closed (by treatment arm) version of generic_long_file_unzip. It renders the same table as the open function,
+#' with one set of columns per treatment arm. The numbers come from the open generic_long_file_unzip, run once per
+#' arm on only that arm's patients with return_df = TRUE, so every count, percent, mean, Missing row and denominator
+#' is calculated within the arm by the exact same code the open function uses.
+#'
+#' Rows are in the order the open function gives both arms together. A value only one arm reported shows "0 (0%)"
+#' for the other arm, and a mean row an arm has no scores for is blank.
+#'
+#' Section headers show the n for each arm, counted the same way as the open function. Column headers show the
+#' number of enrolled patients in each arm. With two target columns, each arm gets both columns under its name.
+#'
+#' With only one arm in the data, the missing arm's columns are filled with ".". Patients with no treatment_arm are
+#' left out. Only the n_percent, n_percent_of, mean_sd and mean_range modes can be rendered.
+#'
+#' @param analytic This is the analytic data set
+#' @param construct Name of the zipped long file column in analytic
+#' @param column_names Names of the columns inside the long file, in order
+#' @param group_col One or two columns to group by (sections, then items within them)
+#' @param target_col One or two columns to calculate on
+#' @param column_sep Separator between columns in the long file
+#' @param row_sep Separator between rows in the long file
+#' @param mode "n_percent", "n_percent_of : 'value', 'value'", "mean_sd" or "mean_range"
+#' @param filter_cols Named list of columns and the values to keep
+#' @param group_levels Values of the first group column to keep, in display order
+#'
+#' @return html table
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' closed_generic_long_file_unzip(analytic, construct = "dash_scores", column_names = c("event", "value"),
+#'                                group_col = "event", target_col = "value", mode = "mean_sd",
+#'                                group_levels = c("4 Week", "3 Month", "6 Month", "12 Month"))
+#' }
+closed_generic_long_file_unzip <- function(analytic, construct, column_names, group_col, target_col, 
+                                           column_sep = "┘", row_sep = "¶", mode = "n_percent", filter_cols = NULL, group_levels = NULL){
+  confirm_stability_of_related_visual('generic_long_file_unzip', '0b9876dcc85ca541d14da444d465323b')
+  
+  #only the summary modes have a table to render, n_percent_of has its values after it so starts_with catches it
+  if(!(str_starts(mode, "n_percent") | mode %in% c("mean_range", "mean_sd"))){
+    stop("closed_generic_long_file_unzip only renders the n_percent, n_percent_of, mean_sd and mean_range modes")
+  }
+  
+  arm_info <- closed_arms_with_fake(analytic$treatment_arm)
+  arms <- arm_info$arms
+  fake_arm_added <- arm_info$fake_arm_added
+  fake_arm <- arm_info$fake_arm
+  
+  #the fake arm has no patients, so the open function only runs on the real arms
+  if(fake_arm_added){
+    real_arms <- arms[arms != fake_arm]
+  } else {
+    real_arms <- arms
+  }
+  
+  #the mean row's column name in the open function's df, n_percent modes have no mean row
+  if(mode == "mean_sd"){
+    mean_label <- "Mean (SD)"
+  } else if(mode == "mean_range"){
+    mean_label <- "Mean (range)"
+  } else {
+    mean_label <- ""
+  }
+  
+  #raw rows of enrolled patients in the real arms, unzipped and filtered by the open function
+  enrolled_ids <- analytic %>%
+    filter(enrolled %in% TRUE) %>%
+    distinct(study_id)
+  
+  arm_ids <- analytic %>%
+    filter(treatment_arm %in% real_arms) %>%
+    select(study_id, treatment_arm)
+  
+  unzipped <- generic_long_file_unzip(analytic, construct = construct, column_names = column_names,
+                                      group_col = group_col, target_col = target_col,
+                                      column_sep = column_sep, row_sep = row_sep, mode = "none",
+                                      filter_cols = filter_cols, group_levels = group_levels) %>%
+    semi_join(enrolled_ids, by = "study_id") %>%
+    inner_join(arm_ids, by = "study_id")
+  
+  #the open function errors on an arm with no rows left after its filters, so those arms are skipped and shown blank
+  if(length(group_col) == 2){
+    arm_rows <- unzipped %>%
+      filter(!is.na(.data[[group_col[1]]]) & !is.na(.data[[group_col[2]]]))
+  } else {
+    arm_rows <- unzipped %>%
+      filter(!is.na(.data[[group_col[1]]]))
+  }
+  
+  if(!is.null(group_levels)){
+    arm_rows <- arm_rows %>%
+      filter(.data[[group_col[1]]] %in% group_levels)
+  }
+  
+  data_arms <- real_arms[real_arms %in% arm_rows$treatment_arm]
+  empty_arms <- real_arms[!real_arms %in% data_arms]
+  
+  if(length(data_arms) == 0){
+    stop(paste0("No enrolled patients in either arm have rows for ", construct, " after filtering"))
+  }
+  
+  #the open function runs on the arms with data together for the row order, then on each arm alone for that arm's numbers
+  run_names <- c(".all_arms", data_arms)
+  long_results <- list()
+  for(run_name in run_names){
+    if(run_name == ".all_arms"){
+      run_analytic <- analytic %>%
+        filter(treatment_arm %in% data_arms)
+    } else {
+      run_analytic <- analytic %>%
+        filter(treatment_arm %in% run_name)
+    }
+    
+    open_df <- generic_long_file_unzip(run_analytic, construct = construct, column_names = column_names,
+                                       group_col = group_col, target_col = target_col,
+                                       column_sep = column_sep, row_sep = row_sep, mode = mode,
+                                       return_df = TRUE, filter_cols = filter_cols, group_levels = group_levels)
+    
+    #return_df drops item with one group column and compare with one target, so they are put back to handle every case the same way
+    if(length(group_col) == 2){
+      open_df <- open_df %>%
+        rename(item = all_of(group_col[2]))
+    } else {
+      open_df <- open_df %>%
+        mutate(item = paste(target_col, collapse = " / "))
+    }
+    
+    if(length(target_col) == 1){
+      open_df <- open_df %>%
+        mutate(compare = target_col)
+    }
+    
+    #one row per section, item, compare and value label, like the open function's result before it renders
+    long_results[[run_name]] <- open_df %>%
+      rename(section = all_of(group_col[1])) %>%
+      pivot_longer(-c(section, item, compare), names_to = "temp", values_to = "value") %>%
+      mutate(treatment_arm = run_name)
+  }
+  
+  #every row either arm can have, in the open function's order
+  rows <- long_results[[".all_arms"]] %>%
+    mutate(row_order = row_number()) %>%
+    distinct(section, item, temp, .keep_all = TRUE) %>%
+    select(section, item, temp, row_order)
+  
+  #one column per arm and target
+  arm_values <- bind_rows(long_results[data_arms]) %>%
+    pivot_wider(id_cols = c(section, item, temp), names_from = c(treatment_arm, compare), values_from = value, names_sep = "___")
+  
+  value_cols <- c()
+  for(arm in arms){
+    value_cols <- c(value_cols, paste0(arm, "___", target_col))
+  }
+  
+  result <- rows %>%
+    left_join(arm_values, by = c("section", "item", "temp"))
+  
+  #the fake arm and empty arms get no column from pivot_wider
+  for(value_col in value_cols){
+    if(!value_col %in% colnames(result)){
+      result <- result %>%
+        mutate(!!value_col := NA_character_)
+    }
+  }
+  
+  #a row only the other arm has is a blank mean or a 0 count for this arm, same as the open function's complete
+  result <- result %>%
+    mutate(mean_row = temp == mean_label) %>%
+    mutate(across(all_of(value_cols), ~ case_when(!is.na(.x) ~ .x, mean_row ~ "", TRUE ~ "0 (0%)"))) %>%
+    mutate(sub = if(mean_label == "") length(group_col) == 2 else !mean_row) %>%
+    mutate(temp = if_else(mean_row, item, temp))
+  
+  #an arm with no rows at all has nothing to count, so its columns are blank
+  for(arm in empty_arms){
+    result <- result %>%
+      mutate(across(all_of(paste0(arm, "___", target_col)), ~ ""))
+  }
+  
+  if(fake_arm_added){
+    result <- result %>%
+      mutate(across(all_of(paste0(fake_arm, "___", target_col)), ~ "."))
+  }
+  
+  #n_percent with two group columns gets a label row for each item above its values, like the open function
+  if(mean_label == "" & length(group_col) == 2){
+    item_rows <- result %>%
+      group_by(section, item) %>%
+      summarize(row_order = min(row_order) - 0.5, .groups = "drop") %>%
+      mutate(temp = item, sub = FALSE)
+    
+    for(value_col in value_cols){
+      item_rows <- item_rows %>%
+        mutate(!!value_col := "")
+    }
+    
+    result <- bind_rows(result, item_rows)
+  }
+  
+  result <- result %>%
+    arrange(row_order)
+  
+  #section n per arm, counted the same way as the open function: patients with two group columns, readings with one
+  if(length(group_col) == 2){
+    totals <- unzipped %>%
+      select(study_id, treatment_arm, section = all_of(group_col[1]), item = all_of(group_col[2])) %>%
+      filter(!is.na(section) & !is.na(item)) %>%
+      group_by(treatment_arm, section) %>%
+      summarize(total = n_distinct(study_id), .groups = "drop")
+  } else {
+    totals <- unzipped %>%
+      select(study_id, treatment_arm, section = all_of(group_col[1]), all_of(target_col)) %>%
+      pivot_longer(all_of(target_col), names_to = "compare", values_to = "target") %>%
+      filter(!is.na(section)) %>%
+      count(treatment_arm, section, name = "total")
+  }
+  
+  a_totals <- totals %>%
+    filter(treatment_arm == arms[1])
+  
+  b_totals <- totals %>%
+    filter(treatment_arm == arms[2])
+  
+  section_order <- unique(result$section)
+  n_a <- replace_na(a_totals$total[match(section_order, a_totals$section)], 0)
+  n_b <- replace_na(b_totals$total[match(section_order, b_totals$section)], 0)
+  
+  group_counts <- result %>%
+    mutate(section = factor(section, levels = section_order)) %>%
+    count(section)
+  
+  index_vec <- group_counts$n
+  names(index_vec) <- paste0(section_order, ' (', arms[1], '=', n_a, ', ', arms[2], '=', n_b, ')')
+  
+  border_rows <- if(length(index_vec) > 1) c(1, cumsum(index_vec[1:(length(index_vec)-1)]) + 1) else c(1)
+  sub_rows <- which(result$sub)
+  
+  #column n is enrolled patients per arm, with two targets each arm's name sits above its two columns
+  arm_n <- c(sum(analytic$enrolled %in% TRUE & analytic$treatment_arm %in% arms[1]),
+             sum(analytic$enrolled %in% TRUE & analytic$treatment_arm %in% arms[2]))
+  
+  if(length(target_col) == 2){
+    header_names <- c('', target_col, target_col)
+    header_above <- c(1, 2, 2)
+    names(header_above) <- c(' ', paste0(arms, ' (n=', arm_n, ')'))
+  } else {
+    header_names <- c('', paste0(arms, '<br>(n=', arm_n, ')'))
+  }
+  
+  vis <- result %>%
+    select(temp, all_of(value_cols)) %>%
+    kable(format="html", escape = FALSE, align=c('l', rep('r', length(value_cols))), col.names = header_names,
+          table.attr = "style='width:100% !important;'") %>%
+    { if(length(target_col) == 2) add_header_above(., header_above) else . } %>%
+    add_indent(c(seq(nrow(result)))) %>%
+    { if(length(sub_rows) > 0) add_indent(., sub_rows) else . } %>%
+    row_spec(border_rows, extra_css = "border-top: 1px solid") %>%
+    pack_rows(index = index_vec, label_row_css = "text-align:left", escape = FALSE) %>%
+    kable_styling("striped", full_width = T, position="left")
+  
+  return(vis)
+}
