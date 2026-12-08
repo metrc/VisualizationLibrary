@@ -15,7 +15,7 @@ closed_expected_and_followup_visit_overall(
 
 \item{footnotes}{optional footnote text added below the table}
 
-\item{pretty_cols}{optional display names for the followup period columns, each prefixed with the arm name (e.g. 'Group A: 6 Month')}
+\item{pretty_cols}{optional display names for the followup period columns, shown as a header above that period's two arm columns}
 }
 \value{
 html table

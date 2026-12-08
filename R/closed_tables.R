@@ -2597,7 +2597,7 @@ closed_ih_and_dc_crossover_monitoring_by_site_cutoff_date <- function(analytic, 
 #'
 #' @param analytic This is the analytic data set that must include study_id, followup_data, treatment_arm
 #' @param footnotes optional footnote text added below the table
-#' @param pretty_cols optional display names for the followup period columns, each prefixed with the arm name (e.g. 'Group A: 6 Month')
+#' @param pretty_cols optional display names for the followup period columns, shown as a header above that period's two arm columns
 #'
 #' @return html table
 #' @export
@@ -2717,19 +2717,26 @@ closed_expected_and_followup_visit_overall <- function(analytic, footnotes = NUL
     period_cols <- pretty_cols
   }
 
-  combined_statuses <- a_statuses %>%
-    inner_join(b_statuses, by = "Status", suffix = c("_a", "_b"))
-  colnames(combined_statuses) <- c('Status', paste0(arms[1], ": ", period_cols),
-                                   paste0(arms[2], ": ", period_cols))
-
-  n_periods <- length(period_cols)
   if (fake_arm_added) {
-    fake_cols <- if (fake_arm == arms[1]) seq(2, n_periods + 1) else seq(n_periods + 2, ncol(combined_statuses))
-    combined_statuses[, fake_cols] <- "."
+    if (fake_arm == arms[1]) {
+      a_statuses[, -1] <- "."
+    } else {
+      b_statuses[, -1] <- "."
+    }
   }
 
-  vis <- kable(combined_statuses, format = "html", align = 'l') %>%
+  # One column per arm under each followup period: period A, period B, next period A, ...
+  n_periods <- length(period_cols)
+  combined_statuses <- a_statuses["Status"]
+  for (i in seq_len(n_periods)) {
+    combined_statuses[[paste0("a_", i)]] <- a_statuses[[i + 1]]
+    combined_statuses[[paste0("b_", i)]] <- b_statuses[[i + 1]]
+  }
+
+  vis <- kable(combined_statuses, format = "html", align = 'l',
+               col.names = c('Status', rep(arms, n_periods))) %>%
     add_indent(c(4, 5)) %>%
+    add_header_above(setNames(c(1, rep(2, n_periods)), c(' ', period_cols))) %>%
     kable_styling("striped", full_width = F, position = 'left')
 
   if (!is.null(footnotes)) {
