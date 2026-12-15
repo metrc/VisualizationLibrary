@@ -23,8 +23,8 @@ not_completed_reason, protocol_deviation_full_data, sae_count}
 html table
 }
 \description{
-Visualizes the number of discontinuations, SAEs and Protocol Deviations by type
-Now with AUTO Protocol Deviation Categorization!
+Shows discontinuations and protocol deviations by treatment arm and overall.
+The SAE and optional AE rows sum the enrolled participants' event counts within each column.
 
 This is a closed version of not_complete_sae_deviation_by_type_auto_categories, request if not_complete_sae_deviation_by_type_auto_categories is present in your study. 
 See not_complete_sae_deviation_by_type_auto_categories for more information.

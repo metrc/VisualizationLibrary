@@ -1564,12 +1564,10 @@ not_complete_sae_deviation_by_type <- function(analytic, include_ae=FALSE, facto
 #' Categorization
 #'
 #' @description 
-#' Visualizes the number of non-completions, not expected, and SAE presences (multiple SAES add only 
-#' one) for enrolled participants and Protocol Deviations by type for consented participants. Amongst 
-#' enrolled, counts instances of presence of the construct not_completed_reason for Not Completed count, 
-#' not_expected_reason for Not expected count, and sae_count not being 0 for SAE count. Protocol deviation 
-#' counts are extracted from the protocol_deviation_full_data long file, where "Other. . ." values are 
-#' truncated to "Other."
+#' Counts enrolled participants by non-completion and not-expected reason. The SAE
+#' and optional AE rows sum the per-participant event counts among enrolled
+#' participants and display whole event totals. Protocol deviations are counted by
+#' type among consented participants using protocol_deviation_full_data.
 #' 
 #' Categories of protocol deviations are separated by indentation.
 #'
@@ -1619,31 +1617,15 @@ not_complete_sae_deviation_by_type_auto_categories <- function(analytic,
   not_expected_df_tot <- tibble(type="Not Expected", n=sum(not_expected_df$n))
   
   sae_df <- analytic %>% 
-    select(study_id, enrolled, sae_count) %>% 
-    filter(enrolled & sae_count>0) %>% 
-    mutate(sae_count = "SAE") %>% 
-    count(sae_count) %>%
-    rename(type=sae_count) %>% 
-    filter(!is.na(type)) %>% 
-    mutate(type = as.character(type))
-  
-  if (nrow(sae_df) == 0) {
-    sae_df <- tibble(type = "SAE", n = 0)
-  }
+    filter(enrolled) %>% 
+    summarise(type = "SAE", n = sum(as.numeric(as.character(sae_count)), na.rm = TRUE))
 
   if (include_ae) { 
     ae_df <- analytic %>% 
-      select(study_id, enrolled, ae_count) %>% 
-      filter(enrolled & ae_count > 0) %>% 
-      mutate(ae_count = "AE") %>% 
-      count(ae_count) %>% 
-      rename(type = ae_count) %>% 
-      filter(!is.na(type)) %>% 
-      mutate(type = as.character(type))
-    if (nrow(ae_df) == 0) {
-      ae_df <- tibble(type = "AE", n = 0)
-    }
+      filter(enrolled) %>% 
+      summarise(type = "AE", n = sum(as.numeric(as.character(ae_count)), na.rm = TRUE))
   }
+
   analytic <- analytic %>% 
     mutate(protocol_deviation_data = protocol_deviation_full_data)
   
@@ -1717,7 +1699,7 @@ not_complete_sae_deviation_by_type_auto_categories <- function(analytic,
 
   # Format counts -> percents
   df_final_top <- df_final_top %>%
-    mutate(n = ifelse(type == " ", n, format_count_percent(n, total, decimals = 0)))
+    mutate(n = ifelse(level == 0L & type %in% c(" ", "AE", "SAE"), n, format_count_percent(n, total, decimals = 0)))
 
   df_final_bottom <- df_final_bottom %>%
     mutate(n = case_when(
