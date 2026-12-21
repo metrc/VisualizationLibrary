@@ -9,7 +9,7 @@ bioburden_report <- function(data) {
   choice <- names(columns)[columns %in% names(data)]
   if (length(choice)!=1L) stop("Enable exactly one BioBurden scenario in AFS.")
   common <- c("study_id","enrolled","screened","eligible","consented","refused","facilitycode",
-    "consent_date","ineligibility_reasons","completed","not_completed","not_expected",
+    "consent_date","ineligible","ineligibility_reasons","completed","not_completed","not_expected",
     "followup_data","outcome_ascertainment_12mo","dwc_date","dwc_specimen_received_date",
     "dwc_specimen_tissue_received","dwc_specimen_adequate","dwc_culture_result","abx_long_file",
     "dwc_antibiotic_regimen","late_deep_infection_status","late_infection_organism_data",
@@ -31,7 +31,7 @@ bioburden_report <- function(data) {
     z <- sort(base::table(label(x)),decreasing=TRUE)
     data.frame(Value=names(z),Participants=as.integer(z))
   }
-  pct <- function(n,d) ifelse(d>0,sprintf("%d/%d (%.1f%%)",n,d,100*n/d),"No denominator")
+  pct <- .bb_share
   read <- function(x) lapply(x,function(y) if (named(y)) jsonlite::fromJSON(y))
   field <- function(records,key) vapply(records,function(x) {
     z <- x[[key]]
@@ -87,6 +87,16 @@ bioburden_report <- function(data) {
   flow <- c("Screened"="screened","Eligible"="eligible","Consented"="consented","Refused"="refused",
             "Enrolled"="enrolled","Completed"="completed","Not completed"="not_completed","Not expected"="not_expected")
   totals <- function(x,cols) vapply(cols,function(k) sum(flag(x[[k]])),integer(1))
+  disposition <- totals(data,flow)
+  disposition[6:8] <- totals(en,flow[6:8])
+  out <- !flag(data$enrolled)
+  failed <- flag(data$ineligible)
+  reason <- named(data$ineligibility_reasons)
+  disposition <- c(disposition,"Completed outside enrollment"=sum(out & flag(data$completed)),
+    "Discontinued and not expected"=sum(flag(en$not_completed) & flag(en$not_expected)),
+    "Ineligible"=sum(failed),"Ineligible with displayed reason"=sum(failed & reason),
+    "Ineligible without displayed reason"=sum(failed & !reason),
+    "Unknown eligibility"=sum(!failed & !flag(data$eligible)))
   sites <- split(data,label(data$facilitycode))
   by_site <- as.data.frame(do.call(rbind,lapply(sites,totals,cols=flow[c(1,2,3,5)])))
   by_site <- data.frame(Site=names(sites),by_site,row.names=NULL)
@@ -111,7 +121,7 @@ bioburden_report <- function(data) {
      Outcome=outcome),Visit,Source,Outcome,name="Participants")
   consent <- data[flag(data$consented),,drop=FALSE]
   safety <- c("At least one SAE"=sum(as.numeric(en$sae_count)>0,na.rm=TRUE),
-    "SAE count missing"=sum(is.na(en$sae_count)),"Any reported complication"=sum(named(en$complication_data)),
+    "SAE count missing"=sum(is.na(en$sae_count)),"CRF09 readmission complication"=sum(named(en$complication_data)),
     "Screening or consent deviation"=sum(named(consent$protocol_deviation_screen_consent)),
     "Procedural deviation"=sum(named(consent$protocol_deviation_procedural)),
     "Administrative deviation"=sum(named(consent$protocol_deviation_administrative)))
@@ -164,10 +174,10 @@ bioburden_report <- function(data) {
   rates <- dplyr::bind_rows(lapply(measures,outcomes),.id="Group")
   taxa <- unlist(lapply(read(en$late_infection_organism_data[tibia & event]),function(x) unique(x$group)),use.names=FALSE)
   causes <- if (length(taxa)) freq(taxa) else data.frame(Value="No linked organisms",Participants=0L)
-  list(scenario=choice, title=switch(choice,A="Verified evidence",B="Best guess",C="Historical sensitivity"),
-    n=n, key=key,gaps=gaps,flow=data.frame(Stage=names(flow),Participants=unname(totals(data,flow))),
+  list(scenario=choice, title=switch(choice,A="Clinical evidence",B="Best guess",C="Historical sensitivity"),
+    n=n, key=key,gaps=gaps,flow=data.frame(Stage=names(disposition),Participants=unname(disposition)),
     sites=by_site,time=time,demographics=demographics,
-    ineligible=freq(unlist(strsplit(as.character(stats::na.omit(data$ineligibility_reasons)),";\\s*"))),
+    ineligible=freq(unlist(strsplit(as.character(stats::na.omit(data$ineligibility_reasons[failed])),";\\s*"))),
     specimens=data.frame(Measure=names(specimen),Participants=unname(specimen),Share=pct(specimen,n)),
     followup=follow,safety=data.frame(Measure=names(safety),Participants=unname(safety),Denominator=rep(c(n,nrow(consent)),each=3)),
     examples=.bb_ballots(),strata=strata,classification=classification,microbes=microbes,drugs=drugs,
@@ -255,4 +265,10 @@ OFC contamination|N/A – traumatic amputation|66|33|33", sep="|", quote="", str
     Duration=c("7 days","1 day (redosed Rx)","1 day","6 days","8 days","3 days","1 day","14 days","10 days","","","","7 days"),
     Vote=c("All effective","","","","2 effective, 1 not effective","","2 effective, 1 not effective","",
       "2 effective, 1 not effective","","","","All not effective"))
+}
+
+.bb_share <- function(n,d) {
+  if (length(d)==1L) d <- rep(d,length(n))
+  if (length(n)!=length(d)) stop("Expected one denominator or one for each count")
+  ifelse(is.na(d) | d<=0,"No denominator",ifelse(is.na(n),"Unknown",sprintf("%d/%d (%.1f%%)",n,d,100*n/d)))
 }
