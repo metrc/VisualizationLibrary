@@ -9,7 +9,8 @@ consort_diagram(
   final_period = "12 Month",
   definitive_event = "Definitive Fixation Complete",
   not_expected_adjudicated = TRUE,
-  not_enrolled_missing_df_reason = FALSE
+  not_enrolled_missing_df_reason = FALSE,
+  status_from_followup = FALSE
 )
 }
 \arguments{
@@ -26,6 +27,10 @@ safety_set, exclusive_safety_set, not_completed, not_expected, active, missed_fi
 change}
 
 \item{not_enrolled_missing_df_reason}{adds reasons for not enrollment beyond adjudication to consort}
+
+\item{status_from_followup}{defaults to FALSE, which takes the final statuses from completed, not_completed, not_expected,
+active, missed_final_followup and incomplete_final_followup. TRUE works them out at final_period (e.g. "6 Month") from
+the Overall rows of followup_data instead; needs followup_data, not_completed_reason, not_expected_reason, not_expected_date}
 }
 \value{
 An HTML string containing an image tag with the base64-encoded consort diagram in PNG format.

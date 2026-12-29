@@ -2049,6 +2049,9 @@ closed_enrollment_by_site_last_days_var_disc_ii <- function(analytic, discontinu
 #'
 #' @param analytic This is the analytic data set that must include study_id, enrolled, followup_expected_6mo, 
 #' dssi_reported_6mo, dssi_adjudicated_6mo, dssi_adjudication_pending_6mo, dssi_count
+#' @param footnotes not used
+#' @param event_window_days defaults to NULL, which counts every infection in dssi_count. A number counts only the
+#' infections in dssi_reported_dates from time_zero (day 0) through that day; needs dssi_reported_dates and time_zero
 #'
 #' @return html table
 #' @export
@@ -2056,7 +2059,7 @@ closed_enrollment_by_site_last_days_var_disc_ii <- function(analytic, discontinu
 #' @examples
 #' closed_dssi_reported_adjudicated("Replace with Analytic Tibble")
 #' 
-closed_dssi_reported_adjudicated <- function(analytic, footnotes = NULL){
+closed_dssi_reported_adjudicated <- function(analytic, footnotes = NULL, event_window_days = NULL){
   analytic <- if_needed_generate_example_data(
     analytic,
     example_constructs = c("enrolled", "followup_expected_6mo", "dssi_reported_6mo",
@@ -2065,6 +2068,19 @@ closed_dssi_reported_adjudicated <- function(analytic, footnotes = NULL){
     example_types = c("Boolean", "Boolean", "Boolean", "Boolean", "Boolean", "TreatmentArm", "Number-U5")) 
   
   #NOTE: NO OPEN VERSION STABILITY CONFIRMATION NOT APPLICABLE (2024-05-22)
+  
+  if (!is.null(event_window_days)) {
+    events_in_window <- analytic %>%
+      select(study_id, time_zero, dssi_reported_dates) %>%
+      separate_rows(dssi_reported_dates, sep = ";") %>%
+      mutate(event_day = as.numeric(as.Date(dssi_reported_dates) - as.Date(time_zero))) %>%
+      filter(event_day >= 0 & event_day <= event_window_days) %>%
+      count(study_id, name = "dssi_count")
+    
+    analytic <- analytic %>%
+      select(-any_of("dssi_count")) %>%
+      left_join(events_in_window, by = "study_id")
+  }
   
   inner_dssi_reported_adjudicated <- function(pull) {
     
@@ -4492,7 +4508,8 @@ closed_promis_stats_by_time <- function(analytic){
 #' @param remove_zero_day_events defaults to TRUE removes zero day events to match STATA behavior
 #' @param non_inferiority defaults to FALSE lowers confidence interval on difference to 90 percent
 #' @param hazard_ratio adds a coxph hazard ratio and p value
-#' @param arm_labels named chr vec, c("0" = "Early Weight bearing","1" = "Restricted Weight bearing")
+#' @param arm_labels named chr vec, c("0" = "Early Weight bearing","1" = "Restricted Weight bearing"). 0 is Group B and 1 is Group A
+#' @param cumulative_incidence defaults to FALSE, which reports event-free survival. TRUE reports the probability of the event (1 - survival) and its difference
 #'
 #' @return An HTML table.
 #' @export
@@ -4500,7 +4517,7 @@ closed_promis_stats_by_time <- function(analytic){
 #' @examples
 #' closed_survival_analysis_kaplan_meier("Replace with Analytic Tibble")
 #' 
-closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days_construct, outcome_length, pre_filter_constructs=NULL, remove_zero_day_events=TRUE, non_inferiority=FALSE, hazard_ratio=FALSE, arm_labels = c(`0` = "Control", `1` = "Treatment"), outcome_label="Outcome"){
+closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days_construct, outcome_length, pre_filter_constructs=NULL, remove_zero_day_events=TRUE, non_inferiority=FALSE, hazard_ratio=FALSE, arm_labels = c(`0` = "Control", `1` = "Treatment"), outcome_label="Outcome", cumulative_incidence=FALSE){
   confirm_stability_of_related_visual('survival_analysis_kaplan_meier', 'eebac2c7d5b5aaa31945191e4b40e628')
   # ── Prep data ───────────────────────────────────────────────────────────
   df <- analytic %>%
@@ -4574,13 +4591,24 @@ closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days
   diff_low   <- surv_diff - zValue * se_diff
   diff_high  <- surv_diff + zValue * se_diff
   
+  estimate <- est$surv
+  if(cumulative_incidence){
+    # 1 - survival: the limits swap ends and the difference changes sign
+    estimate   <- 1 - est$surv
+    lower95    <- 1 - summary_fit$upper
+    upper95    <- 1 - summary_fit$lower
+    surv_diff  <- -surv_diff
+    diff_low   <- surv_diff - zValue * se_diff
+    diff_high  <- surv_diff + zValue * se_diff
+  }
+  
   # ── Build table ─────────────────────────────────────────────────────────
   make_cell <- function(p, lo, hi) {
     sprintf("%.1f (%.1f, %.1f)", 100 * p, 100 * lo, 100 * hi)
   }
   
-  zero_col <- make_cell(est$surv[1], lower95[1], upper95[1])
-  one_col  <- make_cell(est$surv[2], lower95[2], upper95[2])
+  zero_col <- make_cell(estimate[1], lower95[1], upper95[1])
+  one_col  <- make_cell(estimate[2], lower95[2], upper95[2])
   diff_col  <- sprintf("%.1f (%.1f, %.1f)",
                        100 * surv_diff, 100 * diff_low, 100 * diff_high)
   
@@ -4905,6 +4933,59 @@ closed_overall_complications <- function(analytic, relatedness=TRUE, WB=NULL, br
   
   output <- kable(final_table, format = "html", align = 'l') %>%
     kable_styling("striped", full_width = F, position = "left") 
+  
+  return(output)
+}
+
+#' Overall serious adverse events by relatedness closed
+#'
+#' @description
+#' This is the closed version of the overall_saes_by_relatedness function; see its documentation for details.
+#'
+#' @param analytic analytic data set that must include study_id, treatment_arm, sae_data
+#'
+#' @return html table
+#' @export
+#'
+#' @examples
+#' closed_overall_saes_by_relatedness("Replace with Analytic Tibble")
+closed_overall_saes_by_relatedness <- function(analytic){
+  confirm_stability_of_related_visual('overall_saes_by_relatedness', 'dacfd92c7b47abc44afac3cdde06a5e9')
+  
+  analytic <- if_needed_generate_example_data(
+    analytic,
+    example_constructs = c("treatment_arm", "sae_data"),
+    example_types = c("TreatmentArm", "(';new_row: ', '|')FacilityCode|Character|Boolean|Date|Date|Number|NamedCategory['Possibly Related' 'Unrelated']|NamedCategory['Definitely Related' 'Probably Related' 'Possibly Related' 'Unable to Determine' 'Possibly Not Related' 'Probably Not Related' 'Definitely Not Related']|Category|Category"))
+  
+  rel_levels <- c("Definitely Related", "Probably Related", "Possibly Related", "Unable to Determine",
+                  "Possibly Not Related", "Probably Not Related", "Definitely Not Related", "Not Yet Assessed")
+  
+  arms <- closed_arms_with_fake(analytic$treatment_arm)$arms
+  
+  # sae_data carries its own placeholder treatment_arm field, so it is renamed here
+  sae_df <- analytic %>%
+    select(study_id, treatment_arm, sae_data) %>%
+    filter(!is.na(sae_data)) %>%
+    unzip_long_file(sae_data, into = c("facilitycode", "sae_treatment_arm", "treatment_received", "consent_date",
+                                       "sae_dt_event", "age", "sae_relatedness_injury", "sae_relatedness_treatment",
+                                       "sae_outcome", "sae_describe"),
+                    row_sep = ";new_row: ", col_sep = "\\|") %>%
+    mutate(relatedness_val = ifelse(sae_relatedness_treatment %in% rel_levels, sae_relatedness_treatment, "Not Yet Assessed"),
+           relatedness_val = factor(relatedness_val, levels = rel_levels))
+  
+  final_table <- sae_df %>%
+    group_by(relatedness_val, .drop = FALSE) %>%
+    summarise(N_A = sum(treatment_arm %in% arms[1]),
+              PTs_A = n_distinct(study_id[treatment_arm %in% arms[1]]),
+              N_B = sum(treatment_arm %in% arms[2]),
+              PTs_B = n_distinct(study_id[treatment_arm %in% arms[2]]),
+              .groups = "drop") %>%
+    transmute(`Relatedness to Treatment (per Medical Monitor)` = as.character(relatedness_val),
+              !!paste0(arms[1], " (N[PTs])") := sprintf("%d[%d]", N_A, PTs_A),
+              !!paste0(arms[2], " (N[PTs])") := sprintf("%d[%d]", N_B, PTs_B))
+  
+  output <- kable(final_table, format = "html", align = "l") %>%
+    kable_styling("striped", full_width = F, position = "left")
   
   return(output)
 }
@@ -5975,6 +6056,8 @@ closed_ni_fit_preflight <- function(analytic, entry_col = "primary_entry_day", o
 #' diagnostics, and all settings including the package version and
 #' input-data hash (the frozen-stack requirement of the unblinding memo).
 #' Defaults to FALSE, returning only the HTML table.
+#' @param outcome_label row label naming the outcome
+#' @param arm_labels column labels, c("0" = control_arm's label, "1" = the other arm's label)
 #'
 #' @return An HTML table (hazard ratio and per-arm events / n), or the audit
 #' record list when return_fit = TRUE (the table as \code{result_table}).
@@ -5989,7 +6072,9 @@ closed_bayes_cox_supportive <- function(analytic, type_construct, days_construct
                                         control_arm = "Group A", treatment_prior_sd = 1,
                                         grid_range = 12, grid_step = 0.001,
                                         boundary_drop_min = 30, boundary_mass_max = 1e-8,
-                                        blinded = FALSE, return_fit = FALSE) {
+                                        blinded = FALSE, return_fit = FALSE,
+                                        outcome_label = "Secondary Surgery to Promote Union",
+                                        arm_labels = c(`0` = "Control", `1` = "Treatment")) {
 
   # Mirrors the blinding in closed_survival_analysis_bayes_poisson so the supportive
   # model runs on the same dummy arm as the tables above.
@@ -6072,9 +6157,9 @@ closed_bayes_cox_supportive <- function(analytic, type_construct, days_construct
 
   ev_counts <- dat %>% group_by(trt) %>% summarise(ev = sum(event), n = dplyr::n())
   out_tbl <- tibble(
-    " " = "Secondary Surgery to Promote Union",
-    "Treatment (events / n)" = sprintf("%d / %d", ev_counts$ev[ev_counts$trt == 1], ev_counts$n[ev_counts$trt == 1]),
-    "Control (events / n)"   = sprintf("%d / %d", ev_counts$ev[ev_counts$trt == 0], ev_counts$n[ev_counts$trt == 0]),
+    " " = outcome_label,
+    !!paste(arm_labels[["1"]], "(events / n)") := sprintf("%d / %d", ev_counts$ev[ev_counts$trt == 1], ev_counts$n[ev_counts$trt == 1]),
+    !!paste(arm_labels[["0"]], "(events / n)") := sprintf("%d / %d", ev_counts$ev[ev_counts$trt == 0], ev_counts$n[ev_counts$trt == 0]),
     "Hazard Ratio (95% CrI)" = sprintf("%.2f (%.2f, %.2f)",
                                        hr["median"], hr["lower"], hr["upper"]))
 

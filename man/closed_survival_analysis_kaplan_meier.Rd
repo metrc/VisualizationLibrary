@@ -14,7 +14,8 @@ closed_survival_analysis_kaplan_meier(
   non_inferiority = FALSE,
   hazard_ratio = FALSE,
   arm_labels = c(`0` = "Control", `1` = "Treatment"),
-  outcome_label = "Outcome"
+  outcome_label = "Outcome",
+  cumulative_incidence = FALSE
 )
 }
 \arguments{
@@ -32,7 +33,9 @@ closed_survival_analysis_kaplan_meier(
 
 \item{hazard_ratio}{adds a coxph hazard ratio and p value}
 
-\item{arm_labels}{named chr vec, c("0" = "Early Weight bearing","1" = "Restricted Weight bearing")}
+\item{arm_labels}{named chr vec, c("0" = "Early Weight bearing","1" = "Restricted Weight bearing"). 0 is Group B and 1 is Group A}
+
+\item{cumulative_incidence}{defaults to FALSE, which reports event-free survival. TRUE reports the probability of the event (1 - survival) and its difference}
 
 \item{pre_filter_construct}{defaults to NULL but can be used to filter the participants using the name or names of other columns of the analytic dataset}
 }

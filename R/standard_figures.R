@@ -1525,6 +1525,9 @@ cumulative_enrollment_goals <- function(analytic, start_date, end_date, particip
 #' @param not_expected_adjudicated whether to note that the Not Expected was adjudicated, purely visual
 #' change
 #' @param not_enrolled_missing_df_reason adds reasons for not enrollment beyond adjudication to consort
+#' @param status_from_followup defaults to FALSE, which takes the final statuses from completed, not_completed, not_expected,
+#' active, missed_final_followup and incomplete_final_followup. TRUE works them out at final_period (e.g. "6 Month") from
+#' the Overall rows of followup_data instead; needs followup_data, not_completed_reason, not_expected_reason, not_expected_date
 #'
 #' @return An HTML string containing an image tag with the base64-encoded consort diagram in PNG format.
 #' @export
@@ -1533,7 +1536,8 @@ cumulative_enrollment_goals <- function(analytic, start_date, end_date, particip
 #' consort_diagram("Replace with Analytic Tibble")
 #' 
 consort_diagram <- function(analytic, final_period="12 Month", definitive_event = "Definitive Fixation Complete" , 
-                            not_expected_adjudicated=TRUE, not_enrolled_missing_df_reason=FALSE){
+                            not_expected_adjudicated=TRUE, not_enrolled_missing_df_reason=FALSE,
+                            status_from_followup=FALSE){
   analytic <- if_needed_generate_example_data(
     analytic, 
     example_constructs = c("screened", "ineligible", "eligible", "refused", "consented", 
@@ -1544,6 +1548,33 @@ consort_diagram <- function(analytic, final_period="12 Month", definitive_event 
     example_types = c("Boolean", "Boolean", "Boolean", "Boolean", "Boolean", "Boolean", 
                       "Boolean", "Boolean", "Boolean", "Boolean", "Boolean", "Boolean", 
                       "Boolean", "Boolean", "Boolean", "Boolean", "Date"))
+  if(status_from_followup){
+    period_status <- analytic %>% 
+      select(study_id, followup_data) %>% 
+      filter(!is.na(followup_data)) %>% 
+      unzip_long_file(followup_data, into = c("redcap_event_name", "followup_period", "form", "status", "form_dates"), 
+                      row_sep = ";", col_sep = ",") %>% 
+      filter(followup_period == final_period & form == "Overall") %>% 
+      mutate(period_status = na_if(status, "NA")) %>% 
+      select(study_id, period_status)
+    
+    if(nrow(period_status) == 0){
+      stop("followup_data has no Overall rows for final_period \"", final_period, "\"")
+    }
+    
+    # A withdrawal or death dated after the period's window leaves that period's own status in place
+    analytic <- analytic %>% 
+      left_join(period_status, by = "study_id") %>% 
+      mutate(completed = str_detect(period_status, "^Complete") %in% TRUE,
+             not_completed = !completed & !is.na(not_completed_reason),
+             after_window = period_status %in% c("Missed", "Incomplete", "Not Started") & !is.na(not_expected_date),
+             not_expected = !completed & !is.na(not_expected_reason) & !after_window,
+             missed_final_followup = period_status %in% "Missed" & !not_completed & !not_expected,
+             incomplete_final_followup = period_status %in% "Incomplete" & !not_completed & !not_expected,
+             active = enrolled %in% TRUE & !completed & !not_completed & !not_expected & 
+               !missed_final_followup & !incomplete_final_followup)
+  }
+  
   df <- analytic %>% 
     select(study_id, screened, ineligible, eligible, refused, consented, randomized, enrolled, time_zero, 
            adjudicated_discontinued, completed, safety_set, exclusive_safety_set, not_completed, not_expected, 

@@ -6303,6 +6303,51 @@ overall_complications <- function(analytic, relatedness = TRUE, WB = NULL, break
 }
 
 
+#' Overall serious adverse events by relatedness
+#'
+#' @description
+#' Counts the serious adverse events in sae_data by the medical monitor's assessment of their relatedness to
+#' treatment, as events [participants]. Events the medical monitor has not assessed are counted as Not Yet Assessed.
+#'
+#' @param analytic analytic data set that must include study_id, sae_data
+#'
+#' @return html table
+#' @export
+#'
+#' @examples
+#' overall_saes_by_relatedness("Replace with Analytic Tibble")
+overall_saes_by_relatedness <- function(analytic){
+  analytic <- if_needed_generate_example_data(
+    analytic,
+    example_constructs = "sae_data",
+    example_types = "(';new_row: ', '|')FacilityCode|Character|Boolean|Date|Date|Number|NamedCategory['Possibly Related' 'Unrelated']|NamedCategory['Definitely Related' 'Probably Related' 'Possibly Related' 'Unable to Determine' 'Possibly Not Related' 'Probably Not Related' 'Definitely Not Related']|Category|Category")
+  
+  rel_levels <- c("Definitely Related", "Probably Related", "Possibly Related", "Unable to Determine",
+                  "Possibly Not Related", "Probably Not Related", "Definitely Not Related", "Not Yet Assessed")
+  
+  sae_df <- analytic %>%
+    select(study_id, sae_data) %>%
+    filter(!is.na(sae_data)) %>%
+    unzip_long_file(sae_data, into = c("facilitycode", "sae_treatment_arm", "treatment_received", "consent_date",
+                                       "sae_dt_event", "age", "sae_relatedness_injury", "sae_relatedness_treatment",
+                                       "sae_outcome", "sae_describe"),
+                    row_sep = ";new_row: ", col_sep = "\\|") %>%
+    mutate(relatedness_val = ifelse(sae_relatedness_treatment %in% rel_levels, sae_relatedness_treatment, "Not Yet Assessed"),
+           relatedness_val = factor(relatedness_val, levels = rel_levels))
+  
+  final_table <- sae_df %>%
+    group_by(relatedness_val, .drop = FALSE) %>%
+    summarise(N = n(), PTs = n_distinct(study_id), .groups = "drop") %>%
+    transmute(`Relatedness to Treatment (per Medical Monitor)` = as.character(relatedness_val),
+              `N[PTs]` = sprintf("%d[%d]", N, PTs))
+  
+  output <- kable(final_table, format = "html", align = "l") %>%
+    kable_styling("striped", full_width = F, position = "left")
+  
+  return(output)
+}
+
+
 # Required packages: kableExtra, janitor, dplyr, tidyr, htmltools
 # These are typically already loaded by VisualizationLibrary
 

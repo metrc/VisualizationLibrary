@@ -4,11 +4,20 @@
 \alias{closed_dssi_reported_adjudicated}
 \title{Closed Deep Surgical Site Infection reported & adjudicated}
 \usage{
-closed_dssi_reported_adjudicated(analytic, footnotes = NULL)
+closed_dssi_reported_adjudicated(
+  analytic,
+  footnotes = NULL,
+  event_window_days = NULL
+)
 }
 \arguments{
 \item{analytic}{This is the analytic data set that must include study_id, enrolled, followup_expected_6mo, 
 dssi_reported_6mo, dssi_adjudicated_6mo, dssi_adjudication_pending_6mo, dssi_count}
+
+\item{footnotes}{not used}
+
+\item{event_window_days}{defaults to NULL, which counts every infection in dssi_count. A number counts only the
+infections in dssi_reported_dates from time_zero (day 0) through that day; needs dssi_reported_dates and time_zero}
 }
 \value{
 html table
