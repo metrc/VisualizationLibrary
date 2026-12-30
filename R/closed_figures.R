@@ -98,18 +98,21 @@ closed_consort_diagram_wb_publication <- function(analytic){
   
   
   
-  randomized_a <- sum(df$treatment_arm == "Group A" &
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  # Group A and Group B keep the paper's wording; any other arm is shown by its own name
+  arm_text <- if (identical(arms, c("Group A", "Group B"))) c("early weight bearing", "delayed weight bearing") else arms
+  randomized_a <- sum(df$treatment_arm == arms[1] &
                         (df$injury_type == "ankle" | is.na(df$injury_type)) &
                         df$randomized,
                       na.rm = TRUE)
   
-  randomized_b <- sum(df$treatment_arm == "Group B" &
+  randomized_b <- sum(df$treatment_arm == arms[2] &
                         (df$injury_type == "ankle" | is.na(df$injury_type)) &
                         df$randomized,
                       na.rm = TRUE)
   
-  df_a <- df %>% filter(treatment_arm == 'Group A')
-  df_b <- df %>% filter(treatment_arm == 'Group B')
+  df_a <- df %>% filter(treatment_arm == arms[1])
+  df_b <- df %>% filter(treatment_arm == arms[2])
   
   dnr_treatment_df_a <- df_a %>% filter(injury_type == 'ankle'|is.na(injury_type)) %>% filter(randomized)
   dnr_treatment_a <- sum(!dnr_treatment_df_a$received_treatment, na.rm = TRUE)
@@ -208,7 +211,7 @@ closed_consort_diagram_wb_publication <- function(analytic){
       box2 [style="rounded,filled", fillcolor="#a4d3ee", pos="-0.25,-0.75!", shape = box, width=2.4, height=.5, labeljust=l,
         label = <
           <TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0">
-            <TR><TD ALIGN="LEFT">', randomized_a, ' Assigned to early weight bearing</TD></TR>
+            <TR><TD ALIGN="LEFT">', randomized_a, ' Assigned to ', arm_text[1], '</TD></TR>
             <TR><TD ALIGN="LEFT">&#8203;    ', late_ineligible_a, ' Late ineligible</TD></TR>
             <TR><TD ALIGN="LEFT">&#8203;    ', diverging_review_a, ' Weight bearing instructions review diverged</TD></TR>
             <TR><TD ALIGN="LEFT">from protocol</TD></TR>
@@ -223,7 +226,7 @@ closed_consort_diagram_wb_publication <- function(analytic){
       box3 [style="rounded,filled", fillcolor="#a4d3ee", pos="4.25,-0.75!", shape = box, width=2.4, height=.5, labeljust=l,
         label = <
           <TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0">
-            <TR><TD ALIGN="LEFT">', randomized_b, ' Assigned to delayed weight bearing</TD></TR>
+            <TR><TD ALIGN="LEFT">', randomized_b, ' Assigned to ', arm_text[2], '</TD></TR>
             <TR><TD ALIGN="LEFT">&#8203;    ', late_ineligible_b, ' Late ineligible</TD></TR>
             <TR><TD ALIGN="LEFT">&#8203;    ', diverging_review_b, ' Weight bearing instructions review diverged</TD></TR>
             <TR><TD ALIGN="LEFT">from protocol</TD></TR>
@@ -1004,5 +1007,123 @@ closed_kaplan_meier_curve <- function(analytic, type_construct, days_construct, 
   img_tag <- sprintf('<img src="data:image/png;base64,%s" style="max-width:100%%" alt="Kaplan-Meier curves by treatment group"/>',
                      base64enc::base64encode(fig_path))
   file.remove(fig_path)
+  return(img_tag)
+}
+
+
+#' Closed Consort Diagram
+#'
+#' @description 
+#' CONSORT diagram by treatment arm. Screening through randomization is pooled, because no arm exists before
+#' randomization; from randomization on, each treatment_arm has its own column: participants discontinued by
+#' adjudication, enrolled, reaching the definitive event, and their status at final_period.
+#'
+#' @param analytic analytic data set that must include study_id, treatment_arm, screened, ineligible, eligible,
+#' refused, consented, randomized, enrolled, time_zero, adjudicated_discontinued, completed, not_completed,
+#' not_expected, active, missed_final_followup, incomplete_final_followup
+#' @param final_period label of the period of study completion, defaults to "12 Month"
+#' @param definitive_event label of the definitive event, defaults to "Definitive Fixation Complete"
+#' @param status_from_followup defaults to FALSE; TRUE works out the final statuses at final_period from
+#' followup_data, as in consort_diagram
+#'
+#' @return An HTML string containing an image tag with the base64-encoded consort diagram in PNG format.
+#' @export
+#'
+#' @examples
+#' closed_consort_diagram("Replace with Analytic Tibble")
+#' 
+closed_consort_diagram <- function(analytic, final_period = "12 Month", definitive_event = "Definitive Fixation Complete",
+                                   status_from_followup = FALSE){
+  confirm_stability_of_related_visual('consort_diagram', '71a26223875664226dc416bfb4801add')
+  
+  analytic <- if_needed_generate_example_data(
+    analytic, 
+    example_constructs = c("treatment_arm", "screened", "ineligible", "eligible", "refused", "consented", 
+                           "randomized", "enrolled", "adjudicated_discontinued", "completed", "not_completed", 
+                           "not_expected", "active", "missed_final_followup", "incomplete_final_followup", "time_zero"), 
+    example_types = c("TreatmentArm", rep("Boolean", 14), "Date"))
+  
+  if(status_from_followup){
+    analytic <- consort_status_from_followup(analytic, final_period)
+  }
+  
+  count_true <- function(x) sum(x %in% TRUE)
+  
+  screened_df <- analytic %>% filter(screened %in% TRUE)
+  eligible_df <- screened_df %>% filter(eligible %in% TRUE)
+  refused <- count_true(eligible_df$refused)
+  consented <- count_true(eligible_df$consented[!eligible_df$refused %in% TRUE])
+  not_consented <- nrow(eligible_df) - (consented + refused)
+  consented_df <- screened_df %>% filter(consented %in% TRUE)
+  randomized_df <- consented_df %>% filter(randomized %in% TRUE)
+  ed_consented <- count_true(consented_df$adjudicated_discontinued[!consented_df$randomized %in% TRUE])
+  
+  arms <- sort(unique(as.character(stats::na.omit(randomized_df$treatment_arm))))
+  if(length(arms) != 2){
+    stop(sprintf("expected exactly two treatment_arm levels among randomized participants, found %d (%s)",
+                 length(arms), paste(arms, collapse = ", ")))
+  }
+  no_arm <- sum(is.na(randomized_df$treatment_arm))
+  
+  node <- function(id, x, y, label, height = 1){
+    sprintf('%s [style="rounded,filled", fillcolor="#a4d3ee", pos="%s,%s!", shape=box, width=3.2, height=%s, label="%s"];',
+            id, x, y, height, label)
+  }
+  n_line <- function(label, n) paste0(label, " (n=", n, ")")
+  
+  arm_column <- function(arm, id, x, side_x){
+    arm_df <- randomized_df %>% filter(treatment_arm == arm)
+    enrolled_df <- arm_df %>% filter(enrolled %in% TRUE)
+    fu_df <- enrolled_df %>% filter(!is.na(time_zero))
+    discontinued <- count_true(arm_df$adjudicated_discontinued)
+    other <- sum(!arm_df$enrolled %in% TRUE & !arm_df$adjudicated_discontinued %in% TRUE)
+    side <- n_line("Adjudicated Discontinued\\n(Randomized)", discontinued)
+    if(other > 0) side <- paste0(side, "\\n", n_line("Not Enrolled, Other", other))
+    
+    c(node(paste0(id, "_arm"), x, 4, n_line(arm, nrow(arm_df))),
+      node(paste0(id, "_side"), side_x, 4, side),
+      node(paste0(id, "_enrolled"), x, 2, n_line("Eligible and Enrolled", nrow(enrolled_df))),
+      node(paste0(id, "_tz"), x, 0, n_line(definitive_event, nrow(fu_df))),
+      node(paste0(id, "_fu"), x, -2.4, height = 1.8, label = paste(
+        n_line(paste(final_period, "Follow-Up Complete"), count_true(fu_df$completed)),
+        n_line(paste(final_period, "Follow-Up Incomplete"), count_true(fu_df$incomplete_final_followup)),
+        n_line("Missed", count_true(fu_df$missed_final_followup)),
+        n_line("Not Completed", count_true(fu_df$not_completed)),
+        n_line("Not Expected", count_true(fu_df$not_expected)),
+        n_line("Active", count_true(fu_df$active)), sep = "\\n")),
+      sprintf("randomized -> %s_arm", id),
+      sprintf("%s_arm -> %s_side", id, id),
+      sprintf("%s_arm -> %s_enrolled", id, id),
+      sprintf("%s_enrolled -> %s_tz", id, id),
+      sprintf("%s_tz -> %s_fu", id, id))
+  }
+  
+  randomized_label <- n_line("Randomized", nrow(randomized_df))
+  if(no_arm > 0) randomized_label <- paste0(randomized_label, "\\n", n_line("Arm Not Recorded", no_arm))
+  
+  graph <- c(
+    "digraph g {",
+    "graph [layout=neato, overlap=true, splines=polyline]",
+    node("screened", 6, 12, n_line("Screened", nrow(screened_df))),
+    node("ineligible", 11, 12, n_line("Ineligible", count_true(screened_df$ineligible))),
+    node("eligible", 6, 10, n_line("Eligible", nrow(eligible_df))),
+    node("refused", 11, 10, paste0(n_line("Not Consented", not_consented), "\\n", n_line("Refused", refused))),
+    node("consented", 6, 8, n_line("Consented", consented)),
+    node("ed_consented", 11, 8, n_line("Adjudicated Discontinued\\n(Consented)", ed_consented)),
+    node("randomized", 6, 6, randomized_label),
+    "screened -> eligible", "screened -> ineligible", "eligible -> refused", "eligible -> consented",
+    "consented -> ed_consented", "consented -> randomized",
+    arm_column(arms[1], "a", 3.5, -0.5),
+    arm_column(arms[2], "b", 8.5, 12.5),
+    "}")
+  
+  svg_content <- DiagrammeRsvg::export_svg(grViz(paste(graph, collapse = "\n")))
+  temp_svg_path <- tempfile(fileext = ".svg")
+  writeLines(svg_content, temp_svg_path)
+  temp_png_path <- tempfile(fileext = ".png")
+  rsvg::rsvg_png(temp_svg_path, temp_png_path, width = 1400)
+  image_data <- base64enc::base64encode(temp_png_path)
+  file.remove(c(temp_svg_path, temp_png_path))
+  img_tag <- sprintf('<img src="data:image/png;base64,%s" alt="Consort Diagram by Treatment Arm" style="max-width: 100%%; width: 1200px;">', image_data)
   return(img_tag)
 }

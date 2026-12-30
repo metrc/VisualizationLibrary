@@ -15,7 +15,10 @@ closed_survival_analysis_kaplan_meier(
   hazard_ratio = FALSE,
   arm_labels = c(`0` = "Control", `1` = "Treatment"),
   outcome_label = "Outcome",
-  cumulative_incidence = FALSE
+  cumulative_incidence = FALSE,
+  ratio = FALSE,
+  round_p = FALSE,
+  control_arm = "Group B"
 )
 }
 \arguments{
@@ -33,11 +36,17 @@ closed_survival_analysis_kaplan_meier(
 
 \item{hazard_ratio}{adds a coxph hazard ratio and p value}
 
-\item{arm_labels}{named chr vec, c("0" = "Early Weight bearing","1" = "Restricted Weight bearing"). 0 is Group B and 1 is Group A}
+\item{arm_labels}{named chr vec, c("0" = "Early Weight bearing","1" = "Restricted Weight bearing"). 0 is control_arm and 1 is the other arm}
 
 \item{cumulative_incidence}{defaults to FALSE, which reports event-free survival. TRUE reports the probability of the event (1 - survival) and its difference}
 
+\item{ratio}{defaults to FALSE. TRUE adds the ratio of the two estimates shown (1 over 0) with a two-sided 95 percent CI from the delta method on the log scale}
+
 \item{pre_filter_construct}{defaults to NULL but can be used to filter the participants using the name or names of other columns of the analytic dataset}
+
+\item{round_p}{defaults to FALSE. TRUE shows the hazard ratio to 2 decimals and its p value to 3 (or <0.001)}
+
+\item{control_arm}{treatment_arm value coded 0, defaults to "Group B"; the other arm is coded 1}
 }
 \value{
 An HTML table.

@@ -19,7 +19,8 @@ closed_bayes_cox_supportive(
   blinded = FALSE,
   return_fit = FALSE,
   outcome_label = "Secondary Surgery to Promote Union",
-  arm_labels = c(`0` = "Control", `1` = "Treatment")
+  arm_labels = c(`0` = "Control", `1` = "Treatment"),
+  posterior_probability = FALSE
 )
 }
 \arguments{
@@ -55,6 +56,8 @@ Defaults to FALSE, returning only the HTML table.}
 \item{outcome_label}{row label naming the outcome}
 
 \item{arm_labels}{column labels, c("0" = control_arm's label, "1" = the other arm's label)}
+
+\item{posterior_probability}{defaults to FALSE. TRUE adds the posterior probability that the hazard ratio is below 1}
 }
 \value{
 An HTML table (hazard ratio and per-arm events / n), or the audit

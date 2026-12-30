@@ -32,13 +32,14 @@ closed_injury_ankle_plateau_characteristics <- function(analytic){
     select(injury_type, injury_classification_ankle_ota, injury_classification_plat_schatzker, enrolled) %>%  
     filter(enrolled == TRUE)
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(treatment_arm=="Group A") %>% 
+    filter(treatment_arm == arms[1]) %>% 
     select(injury_type, injury_classification_ankle_ota, injury_classification_plat_schatzker, enrolled) %>%  
     filter(enrolled == TRUE)
   
   df_b <- analytic %>% 
-    filter(treatment_arm=="Group B") %>% 
+    filter(treatment_arm == arms[2]) %>% 
     select(injury_type, injury_classification_ankle_ota, injury_classification_plat_schatzker, enrolled) %>%  
     filter(enrolled == TRUE)
   
@@ -104,7 +105,7 @@ closed_injury_ankle_plateau_characteristics <- function(analytic){
   df_table <- df_table %>% 
     mutate_all(~ ifelse(is.na(.), "-", .))
 
-  colnames(df_table) <- c("Name", "Group A", "Group B", "Total")
+  colnames(df_table) <- c("Name", arms[1], arms[2], "Total")
   
   
   index_vec <- c("OTA Classification"= ota_number + 1, "Tibial Plateau" = schatzer_number + 1)
@@ -224,8 +225,10 @@ closed_injury_characteristics_by_alternate_constructs <- function(analytic){
       rename(type = injury_classification_ankle_ao) %>% 
       select(-n)
     
-    df_final <- rbind(type_df, work_df, battle_df, blast_df, side_df, tscherne_df, ao_df) %>% 
-      mutate_all(replace_na, "0 (0%)")
+    df_final <- bind_rows('Type of Injury' = type_df, 'Work Related Injury' = work_df, 'Battlefield Injury' = battle_df, 
+                          'Blast Injury' = blast_df, 'Side of Study Injury' = side_df, 
+                          'Tscherne Classification' = tscherne_df, 'AO Classification' = ao_df, .id = "section") %>% 
+      ungroup()
     
     df_final
   }
@@ -237,35 +240,27 @@ closed_injury_characteristics_by_alternate_constructs <- function(analytic){
   
   total <- sum(df$enrolled)
   
-  df_a <- df %>% filter(treatment_arm == "Group A")
-  df_b <- df %>% filter(treatment_arm == "Group B")
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df %>% filter(treatment_arm == arms[1])
+  df_b <- df %>% filter(treatment_arm == arms[2])
   
   df_final_a <- inner_injury_characteristics_by_alternate_constructs(df_a)
   df_final_b <- inner_injury_characteristics_by_alternate_constructs(df_b)
   df_final_full <- inner_injury_characteristics_by_alternate_constructs(df)
   
-  df_table <- cbind(df_final_a, df_final_b, df_final_full) %>%
-    select(type...1, percentage...2, percentage...4, percentage...6) %>% 
-    rename(type = type...1,
-           "percentage (Group A)" = percentage...2, 
-           "percentage (Group B)" = percentage...4,
-           "percentage" = percentage...6)
+  # The overall column has every row, so an arm with nobody in a row shows 0 (0%)
+  df_table <- df_final_full %>%
+    left_join(df_final_a, by = c("section", "type"), suffix = c("", "_a")) %>%
+    left_join(df_final_b, by = c("section", "type"), suffix = c("", "_b")) %>%
+    select(section, type, percentage_a, percentage_b, percentage) %>% 
+    mutate_all(replace_na, "0 (0%)")
   
-  cnames <- c(' ', paste('Group A (n=', sum(df_a$enrolled), ')'),
-              paste('Group B (n=', sum(df_b$enrolled), ')'),
-              paste('Overall (n=', total, ')'))
-  header <- c(1,1)
-  names(header) <- cnames
+  cnames <- c(' ', paste0(arms[1], ' (n=', sum(df_a$enrolled), ')'),
+              paste0(arms[2], ' (n=', sum(df_b$enrolled), ')'),
+              paste0('Overall (n=', total, ')'))
   
-  vis <- kable(df_table, format="html", align='l',  col.names = cnames) %>%
-    pack_rows(index = c('Type of Injury' = nrow(df_table %>% filter(str_detect(type, "Blunt|Penetrating|Missing"))),
-                        'Work Related Injury' = nrow(df_table %>% filter(str_detect(type, "Yes|No"))),
-                        'Battlefield Injury' = nrow(df_table %>% filter(str_detect(type, "Yes|No"))),
-                        'Blast Injury' = nrow(df_table %>% filter(str_detect(type, "Yes|No"))),
-                        
-                        'Side of Study Injury' = nrow(df_table %>% filter(str_detect(type, "Left|Right|Missing"))),
-                        'Tscherne Classification' = nrow(df_table %>% filter(str_detect(type, "Tscherne|N/A"))),
-                        'AO Classification' = nrow(df_table %>% filter(str_detect(type, "44|43")))),
+  vis <- kable(df_table %>% select(-section), format="html", align='l',  col.names = cnames) %>%
+    pack_rows(index = table(factor(df_table$section, levels = unique(df_table$section))), 
               label_row_css = "text-align:left") %>%
     kable_styling("striped", full_width = F, position="left")
   
@@ -417,8 +412,9 @@ closed_baseline_characteristics_percent <- function(analytic, sex="sex", race="e
     df_final
   }
   
-  df_a <- analytic %>% filter(treatment_arm=="Group A")
-  df_b <- analytic %>% filter(treatment_arm=="Group B")
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- analytic %>% filter(treatment_arm == arms[1])
+  df_b <- analytic %>% filter(treatment_arm == arms[2])
   
   output_a <- inner_baseline_characteristics_percent(df_a) %>% mutate(percentage = replace_na(percentage, "NA")) 
   output_b <- inner_baseline_characteristics_percent(df_b) %>% mutate(percentage = replace_na(percentage, "NA"))
@@ -432,7 +428,7 @@ closed_baseline_characteristics_percent <- function(analytic, sex="sex", race="e
     arrange(o) %>% 
     select(-o)
   
-  colnames(full_output) <- c(" ", paste0("Group A (n=",nrow(df_a %>% filter(enrolled)),")"), paste0("Group B (n=",nrow(df_b %>% filter(enrolled)),")"), paste0("Total (n=",nrow(df_a %>% filter(enrolled))+nrow(df_b %>% filter(enrolled)),")"))
+  colnames(full_output) <- c(" ", paste0(arms[1], " (n=",nrow(df_a %>% filter(enrolled)),")"), paste0(arms[2], " (n=",nrow(df_b %>% filter(enrolled)),")"), paste0("Total (n=",nrow(df_a %>% filter(enrolled))+nrow(df_b %>% filter(enrolled)),")"))
   
   vis <- kable(full_output, format="html", align='l') %>%
     pack_rows(index = c('Sex' = nrow(sex_df), 'Age' = (nrow(age_df) + nrow(age_group_df)), 'Race' = nrow(race_df), 
@@ -564,8 +560,9 @@ closed_baseline_characteristics_percent_nm <- function(analytic, sex="sex", race
     df_final
   }
   
-  df_a <- analytic %>% filter(treatment_arm=="Group A")
-  df_b <- analytic %>% filter(treatment_arm=="Group B")
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- analytic %>% filter(treatment_arm == arms[1])
+  df_b <- analytic %>% filter(treatment_arm == arms[2])
   
   output_a <- inner_baseline_characteristics_percent_nm(df_a) %>% mutate(percentage = replace_na(percentage, "NA")) 
   output_b <- inner_baseline_characteristics_percent_nm(df_b) %>% mutate(percentage = replace_na(percentage, "NA"))
@@ -582,7 +579,7 @@ closed_baseline_characteristics_percent_nm <- function(analytic, sex="sex", race
     arrange(o) %>% 
     select(-o)
   
-  colnames(full_output) <- c(" ", paste0("Group A (n=",nrow(df_a %>% filter(enrolled)),")"), paste0("Group B (n=",nrow(df_b %>% filter(enrolled)),")"), paste0("Total (n=",nrow(df_a %>% filter(enrolled))+nrow(df_b %>% filter(enrolled)),")"))
+  colnames(full_output) <- c(" ", paste0(arms[1], " (n=",nrow(df_a %>% filter(enrolled)),")"), paste0(arms[2], " (n=",nrow(df_b %>% filter(enrolled)),")"), paste0("Total (n=",nrow(df_a %>% filter(enrolled))+nrow(df_b %>% filter(enrolled)),")"))
   
   category_counts <- output_total %>%
     count(`Category`) %>%
@@ -1178,8 +1175,9 @@ closed_not_complete_sae_deviation_by_type_auto_categories <- function(analytic, 
   n_disc <- NA_integer_
   
   df_full <- analytic
-  df_a <- analytic %>% filter(treatment_arm == "Group A")
-  df_b <- analytic %>% filter(treatment_arm == "Group B")
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- analytic %>% filter(treatment_arm == arms[1])
+  df_b <- analytic %>% filter(treatment_arm == arms[2])
   
   inner_closed_not_complete_sae_deviation_by_type <- function(inner_analytic, group){
     total <- sum(analytic$enrolled, na.rm=T)
@@ -1310,8 +1308,8 @@ closed_not_complete_sae_deviation_by_type_auto_categories <- function(analytic, 
     return(df_final)
   }
   
-  table_a   <- inner_closed_not_complete_sae_deviation_by_type(df_a,   'Group A') %>% rename(n_a = n)
-  table_b   <- inner_closed_not_complete_sae_deviation_by_type(df_b,   'Group B') %>% rename(n_b = n)
+  table_a   <- inner_closed_not_complete_sae_deviation_by_type(df_a,   arms[1]) %>% rename(n_a = n)
+  table_b   <- inner_closed_not_complete_sae_deviation_by_type(df_b,   arms[2]) %>% rename(n_b = n)
   table_tot <- inner_closed_not_complete_sae_deviation_by_type(df_full,'Total') %>% rename(n_total = n)  %>% ungroup() %>% mutate(o = row_number())
   
   df_table <- table_tot %>%
@@ -1328,8 +1326,8 @@ closed_not_complete_sae_deviation_by_type_auto_categories <- function(analytic, 
     vis <- knitr::kable(df_table %>% select(type, n_a, n_b, n_total),
                         format = "html", align = 'l',
                         col.names = c(' ',
-                                      paste0("Group A (n=", nrow(df_a %>% filter(enrolled)), ", enrolled)"), 
-                                      paste0("Group B (n=", nrow(df_b %>% filter(enrolled)), ", enrolled)"), 
+                                      paste0(arms[1], " (n=", nrow(df_a %>% filter(enrolled)), ", enrolled)"), 
+                                      paste0(arms[2], " (n=", nrow(df_b %>% filter(enrolled)), ", enrolled)"), 
                                       paste0("Total (n=",  nrow(df_full %>% filter(enrolled)), ", enrolled)")),
                         escape = FALSE) %>%
       add_indent(indents_vec) %>% 
@@ -1345,8 +1343,8 @@ closed_not_complete_sae_deviation_by_type_auto_categories <- function(analytic, 
     vis <- knitr::kable(df_table %>% select(type, n_a, n_b, n_total),
                         format = "html", align = 'l',
                         col.names = c(' ',
-                                      paste0("Group A (n=", nrow(df_a %>% filter(enrolled)), ", enrolled)"), 
-                                      paste0("Group B (n=", nrow(df_b %>% filter(enrolled)), ", enrolled)"), 
+                                      paste0(arms[1], " (n=", nrow(df_a %>% filter(enrolled)), ", enrolled)"), 
+                                      paste0(arms[2], " (n=", nrow(df_b %>% filter(enrolled)), ", enrolled)"), 
                                       paste0("Total (n=",  nrow(df_full %>% filter(enrolled)), ", enrolled)")),
                         escape = FALSE) %>%
       add_indent(indents_vec) %>% 
@@ -1512,11 +1510,12 @@ closed_complications_by_severity_relatedness <- function(analytic){
   
   df_full <- analytic
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(treatment_arm=="Group A")
+    filter(treatment_arm == arms[1])
   
   df_b <- analytic %>% 
-    filter(treatment_arm=="Group B")
+    filter(treatment_arm == arms[2])
   
   table_a <- inner_closed_complications_by_severity_relatedness(df_a)
   table_b <- inner_closed_complications_by_severity_relatedness(df_b)
@@ -1535,7 +1534,7 @@ closed_complications_by_severity_relatedness <- function(analytic){
   table_raw<- kable(output, format="html", align='l') %>%
     pack_rows(index = index_vec, label_row_css = "text-align:left") %>% 
     pack_rows(index = subindex_vec,label_row_css = "text-align:left;padding-left: 2em;", bold = FALSE) %>% 
-    add_header_above(c(" " = 1, "Group A" = 7, "Group B" = 7, "All" = 7)) %>%
+    add_header_above(c(" " = 1, setNames(c(7, 7), arms), "All" = 7)) %>%
     row_spec(1, extra_css = "border-bottom: 2px solid") %>% 
     kable_styling("striped", full_width = F, position="left") 
   
@@ -1735,6 +1734,7 @@ closed_appendix_C_not_expected_not_completed <- function(analytic){
 #' long file.
 #'
 #' @param analytic analytic data set that must include study_id, protocol_deviation_data or protocol_deviation_full_data
+#' @param by_arm defaults to FALSE. TRUE lists the deviations under a heading for each treatment_arm; needs treatment_arm
 #'
 #' @return HTML.
 #' @export
@@ -1742,7 +1742,7 @@ closed_appendix_C_not_expected_not_completed <- function(analytic){
 #' @examples
 #' closed_appendix_D_protocol_deviation("Replace with Analytic Tibble")
 #' 
-closed_appendix_D_protocol_deviation <- function(analytic){
+closed_appendix_D_protocol_deviation <- function(analytic, by_arm = FALSE){
   analytic <- if_needed_generate_example_data(
     analytic,
     example_constructs = "protocol_deviation_data",
@@ -1785,6 +1785,14 @@ closed_appendix_D_protocol_deviation <- function(analytic){
     return(paste0("<br />\nNone at this time.<br />\n"))
   }
   
+  if (by_arm) {
+    output_df <- output_df %>% 
+      left_join(analytic %>% select(study_id, listing_arm = treatment_arm), by = "study_id") %>% 
+      mutate(listing_arm = replace_na(as.character(listing_arm), "No Treatment Arm Recorded")) %>% 
+      group_by(listing_arm) %>% 
+      summarise(text = paste0("<br />\n<b><u>", first(listing_arm), " (", n(), " deviations)</u></b><br /><br />\n", paste(text, collapse = "<br />\n")))
+  }
+  
   output_text <- output_df %>% pull(text) %>% 
     paste(collapse = "<br />\n")
   
@@ -1800,7 +1808,7 @@ closed_appendix_D_protocol_deviation <- function(analytic){
 #' for details.
 #'
 #' @param analytic This is the analytic data set that must include enrolled, df_surg_completed, 
-#' ih_discharge_date, adherence_inpatient, adherence_discharge, ih_discharge_date_on_time_zero, facilitycode, and treatment_arm
+#' ih_discharge_date, adherence_inpatient, adherence_discharge, crossover_inpatient, crossover_discharge, ih_discharge_date_on_time_zero, facilitycode, and treatment_arm
 #'
 #' @return An HTML table.
 #' @export
@@ -1814,26 +1822,27 @@ closed_ih_and_dc_crossover_monitoring_by_site <- function(analytic, footnotes = 
   analytic <- if_needed_generate_example_data(
     analytic, 
     example_constructs = c('facilitycode', 'enrolled', 'df_surg_completed', 'ih_discharge_date', 
-                           'adherence_inpatient', 'adherence_discharge', 'ih_discharge_date_on_time_zero', 
-                           'treatment_arm'), 
-    example_types = c('FacilityCode', 'Boolean', 'Boolean', 'Date', 'Boolean', "Boolean", 'Boolean', 
-                      'TreatmentArm'))
+                           'adherence_inpatient', 'adherence_discharge', 'crossover_inpatient', 'crossover_discharge', 
+                           'ih_discharge_date_on_time_zero', 'treatment_arm'), 
+    example_types = c('FacilityCode', 'Boolean', 'Boolean', 'Date', 'Boolean', "Boolean", 'Boolean', "Boolean", 
+                      'Boolean', 'TreatmentArm'))
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(treatment_arm=="Group A")
+    filter(treatment_arm == arms[1])
   
   df_b <- analytic %>% 
-    filter(treatment_arm=="Group B")
+    filter(treatment_arm == arms[2])
   
   if(is.null(footnotes)){
-    out <- paste0("<h4>Group A</h4><br />",
+    out <- paste0("<h4>", arms[1], "</h4><br />",
                   ih_and_dc_crossover_monitoring_by_site(df_a),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   ih_and_dc_crossover_monitoring_by_site(df_b))
   } else{
-    out <- paste0("<h4>Group A</h4><br />",
+    out <- paste0("<h4>", arms[1], "</h4><br />",
                   ih_and_dc_crossover_monitoring_by_site(df_a) %>% add_footnote(footnotes, notation="number", escape = FALSE),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   ih_and_dc_crossover_monitoring_by_site(df_b) %>% add_footnote(footnotes, notation="number", escape = FALSE))
   }
   
@@ -1867,7 +1876,7 @@ closed_certification_date_data <- function(analytic, exclude_dod = FALSE){
     example_constructs = c('treatment_arm', "site_certification_data"), 
     example_types = c('TreatmentArm', 'FacilityCode;Date;Date;Boolean;Number'))
 
-  confirm_stability_of_related_visual('certification_date_data', 'bed3c8d6f6daf576921c145f68c0828f')
+  confirm_stability_of_related_visual('certification_date_data', '7a42b2a8a872444a93da27d21d9b499d')
 
   date_today <- Sys.Date()
   
@@ -1890,13 +1899,14 @@ closed_certification_date_data <- function(analytic, exclude_dod = FALSE){
     distinct() %>%
     arrange(`Certified by MCC to Start Screening`)
   
-  df_a <- df %>% filter(treatment_arm == "Group A") %>% select(-treatment_arm)
-  df_b <- df %>% filter(treatment_arm == "Group B") %>% select(-treatment_arm)
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df %>% filter(treatment_arm == arms[1]) %>% select(-treatment_arm)
+  df_b <- df %>% filter(treatment_arm == arms[2]) %>% select(-treatment_arm)
   
   output <- full_join(df_a, df_b, by = 'Facility', suffix = c('_a', '_b'))
   
   vis <- kable(output, format="html", align='l', col.names = c(cols, cols[-1])) %>%
-    add_header_above(c(" " = 1, "Group A" = length(cols) - 1, "Group B" = length(cols) - 1)) %>%
+    add_header_above(c(" " = 1, setNames(rep(length(cols) - 1, 2), arms))) %>%
     kable_styling("striped", full_width = F, position="left")
   
   return(vis)
@@ -1949,21 +1959,22 @@ closed_enrollment_by_site_last_days_var_disc <- function(analytic, days = 0,
   
   #NOTE: USES OPEN VERSION IN A STACKED FORMAT, AUTOMATICALLY SYNCED (2024-11-14)
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group A")
+    filter(is.na(treatment_arm)|treatment_arm == arms[1])
   
   df_b <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group B")
+    filter(is.na(treatment_arm)|treatment_arm == arms[2])
   
   if(is.null(footnotes)){
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_by_site_last_days_var_disc(df_a, days, discontinued, discontinued_colname, include_exclusive_safety_set, average, cumulative_data),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_by_site_last_days_var_disc(df_b, days, discontinued, discontinued_colname, include_exclusive_safety_set, average, cumulative_data))
   } else{
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_by_site_last_days_var_disc(df_a, days, discontinued, discontinued_colname, include_exclusive_safety_set, average, cumulative_data) %>% add_footnote(footnotes, notation="number", escape = FALSE),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_by_site_last_days_var_disc(df_b, days, discontinued, discontinued_colname, include_exclusive_safety_set, average, cumulative_data) %>% add_footnote(footnotes, notation="number", escape = FALSE))
   }
 
@@ -2015,21 +2026,22 @@ closed_enrollment_by_site_last_days_var_disc_ii <- function(analytic, discontinu
   
   #NOTE: USES OPEN VERSION IN A STACKED FORMAT, AUTOMATICALLY SYNCED (2024-11-14)
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group A")
+    filter(is.na(treatment_arm)|treatment_arm == arms[1])
   
   df_b <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group B")
+    filter(is.na(treatment_arm)|treatment_arm == arms[2])
   
   if(is.null(footnotes)){
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_by_site_last_days_var_disc_ii(df_a, discontinued=discontinued, discontinued_colname=discontinued_colname, include_exclusive_safety_set=include_exclusive_safety_set),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_by_site_last_days_var_disc_ii(df_b, discontinued=discontinued, discontinued_colname=discontinued_colname, include_exclusive_safety_set=include_exclusive_safety_set))
   } else{
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_by_site_last_days_var_disc_ii(df_a, discontinued=discontinued, discontinued_colname=discontinued_colname, include_exclusive_safety_set=include_exclusive_safety_set) %>% add_footnote(footnotes, notation="number", escape = FALSE),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_by_site_last_days_var_disc_ii(df_b, discontinued=discontinued, discontinued_colname=discontinued_colname, include_exclusive_safety_set=include_exclusive_safety_set) %>% add_footnote(footnotes, notation="number", escape = FALSE))
   }
   
@@ -2114,17 +2126,18 @@ closed_dssi_reported_adjudicated <- function(analytic, footnotes = NULL, event_w
     select(study_id, enrolled, followup_expected_6mo, dssi_reported_6mo, dssi_adjudicated_6mo, 
            dssi_adjudication_pending_6mo, treatment_arm, dssi_count)
   
-  pull_a <- pull %>% filter(treatment_arm == "Group A")
-  pull_b <- pull %>% filter(treatment_arm == "Group B")
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  pull_a <- pull %>% filter(treatment_arm == arms[1])
+  pull_b <- pull %>% filter(treatment_arm == arms[2])
   
   combined_a <- inner_dssi_reported_adjudicated(pull_a)
   combined_b <- inner_dssi_reported_adjudicated(pull_b)
   
   combined_full <- inner_dssi_reported_adjudicated(pull) %>% ungroup() %>% mutate(o=row_number())
   
-  df_table <- full_join(combined_a, combined_b, by = " ", suffix = c(" (Group A)", " (Group B)")) %>%
+  df_table <- full_join(combined_a, combined_b, by = " ", suffix = paste0(" (", arms, ")")) %>%
     left_join(combined_full, by = " ") %>%
-    select(" ", ends_with(" (Group A)"), ends_with(" (Group B)"), `Total`, o) %>%
+    select(" ", ends_with(paste0(" (", arms[1], ")")), ends_with(paste0(" (", arms[2], ")")), `Total`, o) %>%
     arrange(o) %>% 
     select(-o)
   
@@ -2250,11 +2263,12 @@ closed_complications_overall <- function(analytic, min_days=NULL, cutoff_days = 
   
   }
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-   filter(treatment_arm == 'Group A')
+   filter(treatment_arm == arms[1])
   
   df_b <- analytic %>% 
-   filter(treatment_arm == 'Group B')
+   filter(treatment_arm == arms[2])
   
   analytic_final <- inner_complications_overall(analytic)
   a_final <- inner_complications_overall(df_a)
@@ -2277,7 +2291,7 @@ closed_complications_overall <- function(analytic, min_days=NULL, cutoff_days = 
     
     df_final <- df_table_raw %>% select(-severity) %>%  mutate_all(replace_na, "-")
     
-    colnames(df_final) <- c('Complication', 'Group A', 'Group B', 'Overall')
+    colnames(df_final) <- c('Complication', arms[1], arms[2], 'Overall')
     
     index_vec <- c("Grade 4" = 1, "Grade 3"= 17,"Grade 2,1"= 17, "Unknown"= 17)
     subindex_vec <- c(" "= 1, "Infections" = 2, "Other Complications" = 15, "Infections" = 2, 
@@ -2294,7 +2308,7 @@ closed_complications_overall <- function(analytic, min_days=NULL, cutoff_days = 
     
     df_final <- df_table_raw %>% select(-severity) %>%  mutate_all(replace_na, "-")
     
-    colnames(df_final) <- c('Complication', 'Group A', 'Group B', 'Overall')
+    colnames(df_final) <- c('Complication', arms[1], arms[2], 'Overall')
     
     index_vec <- c("Grade 4" = 17, "Grade 3"= 17,"Grade 2,1"= 17, "Unknown"= 17)
     subindex_vec <- c("Infections" = 2, "Other Complications " = 15, "Infections" = 2, "Other Complications" = 15, "Infections" = 2, 
@@ -2340,21 +2354,22 @@ closed_adherence_sextant <- function(analytic, footnotes=NULL){
   
   confirm_stability_of_related_visual('adherence_sextant', '997c66e7a2b52dcd4c8cda00fbadeb4b')
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(treatment_arm=="Group A")
+    filter(treatment_arm==arms[1])
   
   df_b <- analytic %>% 
-    filter(treatment_arm=="Group B")
+    filter(treatment_arm==arms[2])
   
   if(is.null(footnotes)){
-    out <- paste0("<h4>Group A</h4><br />",
+    out <- paste0("<h4>", arms[1], "</h4><br />",
                   adherence_sextant(df_a),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   adherence_sextant(df_b))
   } else{
-    out <- paste0("<h4>Group A</h4><br />",
+    out <- paste0("<h4>", arms[1], "</h4><br />",
                   adherence_sextant(df_a) %>% add_footnote(footnotes, notation="number", escape = FALSE),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   adherence_sextant(df_b) %>% add_footnote(footnotes, notation="number", escape = FALSE))
   }
   
@@ -2381,7 +2396,7 @@ closed_characteristics_treatment <- function(analytic){
     analytic,
     example_constructs = c("treatment_arm", "enrolled", "df_date", "df_plat_surgical_incision",
                            "df_pil_surgical_incision", "df_number_procedures", "adherence_to_intervention"),
-    example_types = c('Boolean', 'Boolean', 'Date', 'Category-NS', 'Category-NS', 'Number-U2', 'Boolean'))
+    example_types = c('TreatmentArm', 'Boolean', 'Date', 'Category-NS', 'Category-NS', 'Number-U2', 'Boolean'))
   
   confirm_stability_of_related_visual('characteristics_treatment', '7e2e0c4c9388ed93a37880c805cebac1')
   
@@ -2437,8 +2452,9 @@ closed_characteristics_treatment <- function(analytic){
     select(study_id, enrolled, df_date, df_plat_surgical_incision, df_pil_surgical_incision, df_number_procedures, adherence_to_intervention, treatment_arm) %>% 
     filter(enrolled)
   
-  df_a <- df_all %>% filter(treatment_arm == 'Group A')
-  df_b <- df_all %>% filter(treatment_arm == 'Group B')
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df_all %>% filter(treatment_arm == arms[1])
+  df_b <- df_all %>% filter(treatment_arm == arms[2])
   
   all <- inner_characteristics_treatment(df_all) %>% 
     mutate(pall = percentage)
@@ -2456,7 +2472,7 @@ closed_characteristics_treatment <- function(analytic){
   
   n <- nrow(df_table)
   
-  cnames <- c(' ', paste0('Group A (n = ', atot, ')'), paste0('Group B (n = ', btot, ')'), paste0('Overall (n = ', total, ')'))
+  cnames <- c(' ', paste0(arms[1], ' (n = ', atot, ')'), paste0(arms[2], ' (n = ', btot, ')'), paste0('Overall (n = ', total, ')'))
   header <- c(1,1,1,1)
   names(header)<-cnames
   
@@ -2505,25 +2521,26 @@ closed_enrollment_status_by_site_var_discontinued <- function(analytic, disconti
   
   #NOTE: USES OPEN VERSION IN A STACKED FORMAT, AUTOMATICALLY SYNCED (2024-05-23)
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group A")
+    filter(is.na(treatment_arm)|treatment_arm == arms[1])
   
   df_b <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group B")
+    filter(is.na(treatment_arm)|treatment_arm == arms[2])
   
   if(is.null(footnotes)){
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_status_by_site_var_discontinued_ii(df_a, discontinued=discontinued, discontinued_colname=discontinued_colname, 
                                                              only_total=only_total),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_status_by_site_var_discontinued_ii(df_b, discontinued=discontinued, discontinued_colname=discontinued_colname, 
                                                              only_total=only_total))
   } else{
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_status_by_site_var_discontinued_ii(df_a, discontinued=discontinued, discontinued_colname=discontinued_colname,
                                                              only_total=only_total) %>% 
                     add_footnote(footnotes, notation="number", escape = FALSE),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_status_by_site_var_discontinued_ii(df_b, discontinued=discontinued, discontinued_colname=discontinued_colname,
                                                              only_total=only_total) %>% 
                     add_footnote(footnotes, notation="number", escape = FALSE))
@@ -2542,7 +2559,7 @@ closed_enrollment_status_by_site_var_discontinued <- function(analytic, disconti
 #' See ih_and_dc_crossover_monitoring_by_site_cutoff_date for more information.
 #'
 #' @param analytic This is the analytic data set that must include enrolled, df_surg_completed, 
-#' ih_discharge_date, adherence_inpatient, adherence_discharge, ih_discharge_date_on_time_zero, facilitycode, treatment_arm
+#' ih_discharge_date, adherence_inpatient, adherence_discharge, crossover_inpatient, crossover_discharge, ih_discharge_date_on_time_zero, facilitycode, treatment_arm
 #'
 #' @return html table
 #' @export
@@ -2556,27 +2573,29 @@ closed_ih_and_dc_crossover_monitoring_by_site_cutoff_date <- function(analytic, 
   analytic <- if_needed_generate_example_data(
     analytic, 
     example_constructs = c("enrolled", "df_surg_completed", "ih_discharge_date", 
-                           "adherence_inpatient", "adherence_discharge", "ih_discharge_date_on_time_zero",
+                           "adherence_inpatient", "adherence_discharge", "crossover_inpatient", 
+                           "crossover_discharge", "ih_discharge_date_on_time_zero",
                            "facilitycode", "treatment_arm"), 
     example_types = c("Boolean", "Boolean", "Date", 
-                      "Boolean", "Boolean", "Boolean",
+                      "Boolean", "Boolean", "Boolean", "Boolean", "Boolean",
                       "FacilityCode", "TreatmentArm"))
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(treatment_arm=="Group A")
+    filter(treatment_arm == arms[1])
   
   df_b <- analytic %>% 
-    filter(treatment_arm=="Group B")
+    filter(treatment_arm == arms[2])
   
   if(is.null(footnotes)){
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   ih_and_dc_crossover_monitoring_by_site_cutoff_date(df_a),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   ih_and_dc_crossover_monitoring_by_site_cutoff_date(df_b))
   } else{
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   ih_and_dc_crossover_monitoring_by_site_cutoff_date(df_a) %>% add_footnote(footnotes, notation="number", escape = FALSE),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   ih_and_dc_crossover_monitoring_by_site_cutoff_date(df_b) %>% add_footnote(footnotes, notation="number", escape = FALSE))
   }
   
@@ -2827,8 +2846,9 @@ closed_fracture_characteristics <- function(analytic){
   
   total <- sum(df$enrolled)
   
-  df_a <- df %>% filter(treatment_arm == "Group A")
-  df_b <- df %>% filter(treatment_arm == "Group B")
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df %>% filter(treatment_arm == arms[1])
+  df_b <- df %>% filter(treatment_arm == arms[2])
   
   df_final_a <- inner_fracture_characteristics(df_a)
   df_final_b <- inner_fracture_characteristics(df_b)
@@ -2842,8 +2862,8 @@ closed_fracture_characteristics <- function(analytic){
     mutate(percentage.x = ifelse(is.na(percentage.x), '0 (0%)', percentage.x)) %>% 
     select(type, percentage.x, percentage.y, percentage)
   
-  cnames <- c(' ', paste0('Group A (n=', sum(df_a$enrolled), ')'),
-              paste0('Group B (n=', sum(df_b$enrolled), ')'),
+  cnames <- c(' ', paste0(arms[1], ' (n=', sum(df_a$enrolled), ')'),
+              paste0(arms[2], ' (n=', sum(df_b$enrolled), ')'),
               paste0('Overall (n=', total, ')'))
   header <- c(1,1,1,1)
   names(header) <- cnames
@@ -2909,8 +2929,9 @@ closed_followup_form_at_timepoint_by_site <- function(analytic, timepoint, form_
     mutate(status = gsub('_', ' ', status)) %>%
     mutate(status = tools::toTitleCase(status))
   
-  df_a <- df %>% filter(treatment_arm == 'Group A') %>% select(-treatment_arm)
-  df_b <- df %>% filter(treatment_arm == 'Group B') %>% select(-treatment_arm)
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df %>% filter(treatment_arm == arms[1]) %>% select(-treatment_arm)
+  df_b <- df %>% filter(treatment_arm == arms[2]) %>% select(-treatment_arm)
   df <- df %>% select(-treatment_arm)
   
   inner_per_treatment_arm <- function(df) {
@@ -3012,8 +3033,8 @@ closed_followup_form_at_timepoint_by_site <- function(analytic, timepoint, form_
   
   vis <- kable(full_collected, format="html", align='l') %>%
     add_header_above(header) %>%
-    pack_rows(index = c('Group A' = nrow(df_a_collected),
-                        'Group B' = nrow(df_b_collected),
+    pack_rows(index = c(setNames(nrow(df_a_collected), arms[1]),
+                        setNames(nrow(df_b_collected), arms[2]),
                         'Total' = nrow(total_collected)),
               label_row_css = "text-align:left") %>%
     kable_styling("striped", full_width = F, position='left')
@@ -3059,8 +3080,9 @@ closed_followup_form_all_timepoints_by_site <- function(analytic, form_selection
     mutate(status = gsub('_', ' ', status)) %>%
     mutate(status = tools::toTitleCase(status))
   
-  df_a <- df %>% filter(treatment_arm == 'Group A') %>% select(-treatment_arm)
-  df_b <- df %>% filter(treatment_arm == 'Group B') %>% select(-treatment_arm)
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df %>% filter(treatment_arm == arms[1]) %>% select(-treatment_arm)
+  df_b <- df %>% filter(treatment_arm == arms[2]) %>% select(-treatment_arm)
   df <- df %>% select(-treatment_arm)
   
   inner_per_treatment_arm <- function(df) {
@@ -3177,8 +3199,8 @@ closed_followup_form_all_timepoints_by_site <- function(analytic, form_selection
   vis <- kable(full_collected, format="html", align='l') %>%
     add_header_above(header) %>%
     add_header_above(over_header) %>%
-    pack_rows(index = c('Group A' = nrow(df_a_collected),
-                        'Group B' = nrow(df_b_collected),
+    pack_rows(index = c(setNames(nrow(df_a_collected), arms[1]),
+                        setNames(nrow(df_b_collected), arms[2]),
                         'Total' = nrow(total_collected)),
               label_row_css = "text-align:left") %>%
     kable_styling("striped", full_width = F, position='left')
@@ -3226,8 +3248,9 @@ closed_followup_forms_at_timepoint_by_site <- function(analytic, timepoint, form
     mutate(status = gsub('_', ' ', status)) %>%
     mutate(status = tools::toTitleCase(status))
   
-  df_a <- df %>% filter(treatment_arm == 'Group A') %>% select(-treatment_arm)
-  df_b <- df %>% filter(treatment_arm == 'Group B') %>% select(-treatment_arm)
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df %>% filter(treatment_arm == arms[1]) %>% select(-treatment_arm)
+  df_b <- df %>% filter(treatment_arm == arms[2]) %>% select(-treatment_arm)
   df <- df %>% select(-treatment_arm)
   
   inner_per_treatment_arm <- function(df){  
@@ -3340,8 +3363,8 @@ closed_followup_forms_at_timepoint_by_site <- function(analytic, timepoint, form
   
   vis <- kable(full_collected, format="html", align='l') %>%
     add_header_above(header) %>%
-    pack_rows(index = c('Group A' = nrow(df_a_collected),
-                        'Group B' = nrow(df_b_collected),
+    pack_rows(index = c(setNames(nrow(df_a_collected), arms[1]),
+                        setNames(nrow(df_b_collected), arms[2]),
                         'Total' = nrow(total_collected))) %>%
     kable_styling("striped", full_width = F, position='left')
   
@@ -3395,8 +3418,9 @@ closed_followup_forms_all_timepoints <- function(analytic, forms = NULL, timepoi
     timepoints <- timepoints[!is.na(timepoints)]
   }
   
-  df_a <- df %>% filter(treatment_arm == 'Group A') %>% select(-treatment_arm)
-  df_b <- df %>% filter(treatment_arm == 'Group B') %>% select(-treatment_arm)
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df %>% filter(treatment_arm == arms[1]) %>% select(-treatment_arm)
+  df_b <- df %>% filter(treatment_arm == arms[2]) %>% select(-treatment_arm)
   df_all <- df %>% select(-treatment_arm)
   
   per_form <- function(form_name, in_df) {
@@ -3525,8 +3549,8 @@ closed_followup_forms_all_timepoints <- function(analytic, forms = NULL, timepoi
     for (package in names(header[-1])) {
       vis <- unpacked_vis %>%
         pack_rows(package, i, i + 23) %>%
-        pack_rows('Group A', i, i + 7) %>%
-        pack_rows('Group B', i + 8, i + 15) %>%
+        pack_rows(arms[1], i, i + 7) %>%
+        pack_rows(arms[2], i + 8, i + 15) %>%
         pack_rows('Total', i + 16, i + 23) %>%
         add_indent(c(i+3, i+4, i+12, i+13, i+20, i+21))
       i <- i + 24
@@ -3535,8 +3559,8 @@ closed_followup_forms_all_timepoints <- function(analytic, forms = NULL, timepoi
     vis <- kable(full_collected, format="html", align='l') %>%
       add_indent(c(4,5,12,13,20,21)) %>%
       add_header_above(header) %>%
-      pack_rows(index = c('Group A' = nrow(df_a_collected),
-                          'Group B' = nrow(df_b_collected),
+      pack_rows(index = c(setNames(nrow(df_a_collected), arms[1]),
+                          setNames(nrow(df_b_collected), arms[2]),
                           'Total' = nrow(total_collected))) %>%
       kable_styling("striped", full_width = F, position='left')
   }
@@ -3895,15 +3919,16 @@ closed_enrollment_status_by_site <- function(analytic){
     example_types = c('Boolean', 'Boolean', "Boolean", "Boolean", 'Boolean', 'Boolean', 
                       'Boolean', 'Number', 'FacilityCode', 'Boolean', 'TreatmentArm'))
 
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group A")
+    filter(is.na(treatment_arm)|treatment_arm == arms[1])
   
   df_b <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group B")
+    filter(is.na(treatment_arm)|treatment_arm == arms[2])
   
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_status_by_site(df_a),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_status_by_site(df_b))
   
   return(out)
@@ -4119,8 +4144,9 @@ closed_wbs_main_paper_all_characteristics <- function(analytic){
            treatment_arm) %>%
     filter(enrolled, injury_type == 'ankle')
   
-  df_a <- filter(df_all, treatment_arm == 'Group A')
-  df_b <- filter(df_all, treatment_arm == 'Group B')
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- filter(df_all, treatment_arm == arms[1])
+  df_b <- filter(df_all, treatment_arm == arms[2])
   
   sum_all <- inner_wbs_characteristics(df_all) %>% select(Category, heading, n) %>% rename(pall = n)
   sum_a <- inner_wbs_characteristics(df_a) %>% select(Category, heading, n) %>% rename(pa = n)
@@ -4142,8 +4168,8 @@ closed_wbs_main_paper_all_characteristics <- function(analytic){
     rename(Characteristic = heading)
   
   cnames <- c('Characteristic',
-              paste0('Group A (n = ', atot, ')'),
-              paste0('Group B (n = ', btot, ')'),
+              paste0(arms[1], ' (n = ', atot, ')'),
+              paste0(arms[2], ' (n = ', btot, ')'),
               paste0('Overall (n = ', total, ')'))
   header <- setNames(rep(1, length(cnames)), cnames)
   
@@ -4223,8 +4249,9 @@ closed_wbs_main_paper_bpi <- function(analytic){
            starts_with("bpi_interference_score"),
            treatment_arm) %>%
     filter(enrolled)
-  df_a <- df_all %>% filter(treatment_arm == "Group A")
-  df_b <- df_all %>% filter(treatment_arm == "Group B")
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df_all %>% filter(treatment_arm == arms[1])
+  df_b <- df_all %>% filter(treatment_arm == arms[2])
   
   sum_all <- inner_bpi(df_all) %>% rename(pall_n = n, pall_mean = mean_sd)
   sum_a <- inner_bpi(df_a) %>% rename(pa_n = n, pa_mean = mean_sd)
@@ -4251,8 +4278,8 @@ closed_wbs_main_paper_bpi <- function(analytic){
   
   cnames <- c(1, 2, 2, 2)
   names(cnames) <- c(" ",
-    paste0("Group A (n = ", atot, ")"),
-    paste0("Group B (n = ", btot, ")"),
+    paste0(arms[1], " (n = ", atot, ")"),
+    paste0(arms[2], " (n = ", btot, ")"),
     paste0("Overall (n = ", total, ")"))
   
   rec <- rle(df_table$Category)
@@ -4353,8 +4380,9 @@ closed_wbs_main_paper_aos <- function(analytic){
            aos_score_injured_leg_12mo, aos_score_injured_leg_3mo, aos_score_injured_leg_6mo, aos_score_injured_leg_6wk,
            treatment_arm) %>%
     filter(enrolled)
-  df_a <- df_all %>% filter(treatment_arm == "Group A")
-  df_b <- df_all %>% filter(treatment_arm == "Group B")
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df_all %>% filter(treatment_arm == arms[1])
+  df_b <- df_all %>% filter(treatment_arm == arms[2])
   
   sum_all <- inner_bpi(df_all) %>% rename(pall_n = n, pall_mean = mean_sd)
   sum_a <- inner_bpi(df_a) %>% rename(pa_n = n, pa_mean = mean_sd)
@@ -4381,8 +4409,8 @@ closed_wbs_main_paper_aos <- function(analytic){
   
   cnames <- c(1, 2, 2, 2)
   names(cnames) <- c(" ",
-                     paste0("Group A (n = ", atot, ")"),
-                     paste0("Group B (n = ", btot, ")"),
+                     paste0(arms[1], " (n = ", atot, ")"),
+                     paste0(arms[2], " (n = ", btot, ")"),
                      paste0("Overall (n = ", total, ")"))
   
   rec <- rle(df_table$Category)
@@ -4430,8 +4458,9 @@ closed_promis_stats_by_time <- function(analytic){
            promis_pain_interference_12mo) %>%
     filter(enrolled)
   
-  df_a <- df %>% filter(treatment_arm == 'Group A') 
-  df_b <- df %>% filter(treatment_arm == 'Group B')
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  df_a <- df %>% filter(treatment_arm == arms[1]) 
+  df_b <- df %>% filter(treatment_arm == arms[2])
   
   inner_data_extractor <- function(prefix, inner_df) {
     recode_map <- setNames(
@@ -4477,8 +4506,8 @@ closed_promis_stats_by_time <- function(analytic){
   
   final <- rbind(pf_final, pi_final)
   
-  colnames(final) <- c('', 'n (Group A)', 'Overall Scores, Mean (SD) (Group A)', 'n (Group B)', 
-                       'Overall Scores, Mean (SD) (Group B)', 'n ', 'Overall Scores, Mean (SD)')
+  colnames(final) <- c('', paste0('n (', arms[1], ')'), paste0('Overall Scores, Mean (SD) (', arms[1], ')'), paste0('n (', arms[2], ')'), 
+                       paste0('Overall Scores, Mean (SD) (', arms[2], ')'), 'n ', 'Overall Scores, Mean (SD)')
   
   index_vec_a <- c(
     "PROMIS Physical Function" = nrow(pf_final),
@@ -4508,8 +4537,11 @@ closed_promis_stats_by_time <- function(analytic){
 #' @param remove_zero_day_events defaults to TRUE removes zero day events to match STATA behavior
 #' @param non_inferiority defaults to FALSE lowers confidence interval on difference to 90 percent
 #' @param hazard_ratio adds a coxph hazard ratio and p value
-#' @param arm_labels named chr vec, c("0" = "Early Weight bearing","1" = "Restricted Weight bearing"). 0 is Group B and 1 is Group A
+#' @param arm_labels named chr vec, c("0" = "Early Weight bearing","1" = "Restricted Weight bearing"). 0 is control_arm and 1 is the other arm
 #' @param cumulative_incidence defaults to FALSE, which reports event-free survival. TRUE reports the probability of the event (1 - survival) and its difference
+#' @param ratio defaults to FALSE. TRUE adds the ratio of the two estimates shown (1 over 0) with a two-sided 95 percent CI from the delta method on the log scale
+#' @param round_p defaults to FALSE. TRUE shows the hazard ratio to 2 decimals and its p value to 3 (or <0.001)
+#' @param control_arm treatment_arm value coded 0, defaults to "Group B"; the other arm is coded 1
 #'
 #' @return An HTML table.
 #' @export
@@ -4517,8 +4549,13 @@ closed_promis_stats_by_time <- function(analytic){
 #' @examples
 #' closed_survival_analysis_kaplan_meier("Replace with Analytic Tibble")
 #' 
-closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days_construct, outcome_length, pre_filter_constructs=NULL, remove_zero_day_events=TRUE, non_inferiority=FALSE, hazard_ratio=FALSE, arm_labels = c(`0` = "Control", `1` = "Treatment"), outcome_label="Outcome", cumulative_incidence=FALSE){
+closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days_construct, outcome_length, pre_filter_constructs=NULL, remove_zero_day_events=TRUE, non_inferiority=FALSE, hazard_ratio=FALSE, arm_labels = c(`0` = "Control", `1` = "Treatment"), outcome_label="Outcome", cumulative_incidence=FALSE, ratio=FALSE, round_p=FALSE, control_arm="Group B"){
   confirm_stability_of_related_visual('survival_analysis_kaplan_meier', 'eebac2c7d5b5aaa31945191e4b40e628')
+  other_arm <- setdiff(unique(stats::na.omit(analytic$treatment_arm[analytic$enrolled %in% TRUE])), control_arm)
+  if (length(other_arm) > 1) {
+    stop(sprintf("expected one treatment_arm besides control_arm \"%s\", found %d (%s)",
+                 control_arm, length(other_arm), paste(sort(other_arm), collapse = ", ")))
+  }
   # ── Prep data ───────────────────────────────────────────────────────────
   df <- analytic %>%
     filter(enrolled == 1) %>%
@@ -4532,8 +4569,8 @@ closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days
       ),
       days   = as.numeric(days),
       trt    = case_when(
-        treatment_arm == "Group A"  ~ 1,
-        treatment_arm == "Group B"  ~ 0,
+        treatment_arm %in% other_arm    ~ 1,
+        treatment_arm %in% control_arm  ~ 0,
         TRUE             ~ NA_real_
       )
     )
@@ -4629,6 +4666,10 @@ closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days
     hz_col  <- sprintf("%.1f (%.1f, %.1f)",
                        hz_ratio, hz_low, hz_high)
     p_col <- hz_p
+    if(round_p){
+      hz_col <- sprintf("%.2f (%.2f, %.2f)", hz_ratio, hz_low, hz_high)
+      p_col <- if(hz_p < 0.001) "<0.001" else sprintf("%.3f", hz_p)
+    }
     out_tbl <- tibble(
       " " = outcome_label,
       !!hdr_one    := one_col,
@@ -4640,6 +4681,21 @@ closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days
     
     header <- c(" " = 1, "Kaplan-Meier Estimate (95% CI)" = 2, "Treatment effect" = 2, " " = 1)
   } 
+  
+  if(ratio){
+    # The standard error of 1 - survival equals that of survival
+    ratio_est <- estimate[2] / estimate[1]
+    se_log_ratio <- sqrt((est$std.err[2] / estimate[2])^2 + (est$std.err[1] / estimate[1])^2)
+    ratio_col <- if(all(estimate > 0)) {
+      sprintf("%.2f (%.2f, %.2f)", ratio_est, ratio_est * exp(-qnorm(0.975) * se_log_ratio), 
+              ratio_est * exp(qnorm(0.975) * se_log_ratio))
+    } else {
+      "Not estimable"
+    }
+    out_tbl <- out_tbl %>% 
+      mutate("Ratio (two-sided 95% CI)" = ratio_col, .after = all_of(diff_text))
+    header[["Treatment effect"]] <- header[["Treatment effect"]] + 1
+  }
   
   table <- kable(out_tbl, format = "html", align = "l") %>%
     add_header_above(header) %>% 
@@ -4667,22 +4723,23 @@ closed_pathogen_characteristics <- function(analytic){
 
   inner_analytic <- analytic %>% filter(enrolled == TRUE)
   enrolled_tot <- nrow(inner_analytic)
-  a_tot <- inner_analytic %>% filter(treatment_arm=='Group A') %>% nrow()
-  b_tot <- inner_analytic %>% filter(treatment_arm=='Group B') %>% nrow()
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  a_tot <- inner_analytic %>% filter(treatment_arm == arms[1]) %>% nrow()
+  b_tot <- inner_analytic %>% filter(treatment_arm == arms[2]) %>% nrow()
   
   long_dssi_full <- inner_analytic %>%
     select(study_id, dssi_data, treatment_arm) %>%
     separate_rows(dssi_data, sep = ';;') %>%
     separate(dssi_data, into = c("redcap_repeat_instance", "date", "culture",
                                  "group", "id", "organism"), sep = ',,')
-  long_dssi_a <- long_dssi_full %>% filter(treatment_arm=='Group A')
-  long_dssi_b <- long_dssi_full %>% filter(treatment_arm=='Group B')
+  long_dssi_a <- long_dssi_full %>% filter(treatment_arm == arms[1])
+  long_dssi_b <- long_dssi_full %>% filter(treatment_arm == arms[2])
   
   cons_full <- inner_analytic %>%
     select(study_id, deep_ssi_any_gram_negative,
            deep_ssi_any_gram_positive, deep_ssi_polymicrobrial, deep_ssi_no_growth, treatment_arm)
-  cons_a <- cons_full %>% filter(treatment_arm=='Group A')
-  cons_b <- cons_full %>% filter(treatment_arm=='Group B')
+  cons_a <- cons_full %>% filter(treatment_arm == arms[1])
+  cons_b <- cons_full %>% filter(treatment_arm == arms[2])
   
   ids_full <- tibble(
     `Pathogen Type` = c("Any gram-positive organism", "Any gram-negative organism", "Polymicrobial infection",
@@ -4804,7 +4861,7 @@ closed_pathogen_characteristics <- function(analytic){
     "Top Gram Positive", "N",
     "Top Gram Negative", "N"
   )
-  header <- list(" "= 1, "Group A"=1, "Group B"=1, "Group A"=4, "Group B"=4)
+  header <- c(" " = 1, setNames(c(1, 1, 4, 4), rep(arms, 2)))
   
   table <- kable(out, format = "html", align = 'l') %>%
     kable_styling("striped", full_width = FALSE, position = "left") %>%
@@ -5022,21 +5079,22 @@ closed_enrollment_status_by_site_consent_pre_screening_ii <- function(analytic, 
   
   #NOTE: USES OPEN VERSION IN A STACKED FORMAT, AUTOMATICALLY SYNCED (2026-05-13)
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group A")
+    filter(is.na(treatment_arm)|treatment_arm == arms[1])
   
   df_b <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group B")
+    filter(is.na(treatment_arm)|treatment_arm == arms[2])
   
   if(is.null(footnotes)){
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_status_by_site_consent_pre_screening_ii(df_a,discontinued=discontinued,discontinued_colname=discontinued_colname,only_total=only_total),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_status_by_site_consent_pre_screening_ii(df_b,discontinued=discontinued,discontinued_colname=discontinued_colname,only_total=only_total))
   } else{
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_status_by_site_consent_pre_screening_ii(df_a,discontinued=discontinued,discontinued_colname=discontinued_colname,only_total=only_total) %>% add_footnote(footnotes, notation="number", escape = FALSE),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_status_by_site_consent_pre_screening_ii(df_b,discontinued=discontinued,discontinued_colname=discontinued_colname,only_total=only_total) %>% add_footnote(footnotes, notation="number", escape = FALSE))
   }
   
@@ -5075,21 +5133,22 @@ closed_enrollment_status_by_site_var_discontinued_ii <- function(analytic, disco
   
   #NOTE: USES OPEN VERSION IN A STACKED FORMAT, AUTOMATICALLY SYNCED (2026-05-13)
   
+  arms <- closed_arm_labels(analytic$treatment_arm)
   df_a <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group A")
+    filter(is.na(treatment_arm)|treatment_arm == arms[1])
   
   df_b <- analytic %>% 
-    filter(is.na(treatment_arm)|treatment_arm=="Group B")
+    filter(is.na(treatment_arm)|treatment_arm == arms[2])
   
   if(is.null(footnotes)){
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_status_by_site_var_discontinued_ii(df_a, discontinued=discontinued, discontinued_colname=discontinued_colname,only_total=only_total),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_status_by_site_var_discontinued_ii(df_b, discontinued=discontinued, discontinued_colname=discontinued_colname,only_total=only_total))
   } else{
-    out <- paste0("<h4> </h4><br /><h4>Group A</h4><br />",
+    out <- paste0("<h4> </h4><br /><h4>", arms[1], "</h4><br />",
                   enrollment_status_by_site_var_discontinued_ii(df_a, discontinued=discontinued, discontinued_colname=discontinued_colname,only_total=only_total) %>% add_footnote(footnotes, notation="number", escape = FALSE),
-                  "<h4>Group B</h4><br />",
+                  "<h4>", arms[2], "</h4><br />",
                   enrollment_status_by_site_var_discontinued_ii(df_b, discontinued=discontinued, discontinued_colname=discontinued_colname,only_total=only_total) %>% add_footnote(footnotes, notation="number", escape = FALSE))
   }
   
@@ -5195,12 +5254,13 @@ closed_survival_analysis_bayes_poisson <- function(analytic, type_construct, day
 
   # ── Blinded mode: deterministic dummy arms from study_id ────────────────
   if (blinded) {
+    dummy_labels <- blinded_arm_labels(analytic$treatment_arm, control_arm)
     assign_group <- function(study_id) {
       digit_sum <- sapply(
         strsplit(gsub("[^0-9]", "", as.character(study_id)), ""),
         function(d) sum(as.integer(d))
       )
-      if_else(digit_sum %% 2 == 0, "Group A", "Group B")
+      if_else(digit_sum %% 2 == 0, dummy_labels[1], dummy_labels[2])
     }
 
     analytic <- analytic %>%
@@ -5958,11 +6018,12 @@ closed_adverse_events <- function(analytic){
     bind_rows(deaths, counts)
   }
 
-  final <- arm_final(analytic %>% filter(treatment_arm == 'Group A')) %>%
-    left_join(arm_final(analytic %>% filter(treatment_arm == 'Group B')), by = 'Category') %>%
+  arms <- closed_arm_labels(analytic$treatment_arm)
+  final <- arm_final(analytic %>% filter(treatment_arm == arms[1])) %>%
+    left_join(arm_final(analytic %>% filter(treatment_arm == arms[2])), by = 'Category') %>%
     left_join(arm_final(analytic), by = 'Category')
 
-  colnames(final) <- c('', 'N (%) (Group A)', 'N (%) (Group B)', 'N (%)')
+  colnames(final) <- c('', paste0('N (%) (', arms[1], ')'), paste0('N (%) (', arms[2], ')'), 'N (%)')
 
   table_raw <- kable(final, format = "html", align = 'l') %>%
     pack_rows(index = c("Adverse Events, Whole Study" = nrow(final)),
@@ -6058,6 +6119,7 @@ closed_ni_fit_preflight <- function(analytic, entry_col = "primary_entry_day", o
 #' Defaults to FALSE, returning only the HTML table.
 #' @param outcome_label row label naming the outcome
 #' @param arm_labels column labels, c("0" = control_arm's label, "1" = the other arm's label)
+#' @param posterior_probability defaults to FALSE. TRUE adds the posterior probability that the hazard ratio is below 1
 #'
 #' @return An HTML table (hazard ratio and per-arm events / n), or the audit
 #' record list when return_fit = TRUE (the table as \code{result_table}).
@@ -6074,14 +6136,16 @@ closed_bayes_cox_supportive <- function(analytic, type_construct, days_construct
                                         boundary_drop_min = 30, boundary_mass_max = 1e-8,
                                         blinded = FALSE, return_fit = FALSE,
                                         outcome_label = "Secondary Surgery to Promote Union",
-                                        arm_labels = c(`0` = "Control", `1` = "Treatment")) {
+                                        arm_labels = c(`0` = "Control", `1` = "Treatment"),
+                                        posterior_probability = FALSE) {
 
   # Mirrors the blinding in closed_survival_analysis_bayes_poisson so the supportive
   # model runs on the same dummy arm as the tables above.
   if (blinded) {
+    dummy_labels <- blinded_arm_labels(analytic$treatment_arm, control_arm)
     digit_sum <- sapply(strsplit(gsub("[^0-9]", "", as.character(analytic$study_id)), ""),
                         function(d) sum(as.integer(d)))
-    analytic <- analytic %>% mutate(treatment_arm = ifelse(digit_sum %% 2 == 0, "Group A", "Group B"))
+    analytic <- analytic %>% mutate(treatment_arm = ifelse(digit_sum %% 2 == 0, dummy_labels[1], dummy_labels[2]))
   }
 
   # Arm-label validation, replicated from closed_survival_analysis_bayes_poisson:
@@ -6162,6 +6226,13 @@ closed_bayes_cox_supportive <- function(analytic, type_construct, days_construct
     !!paste(arm_labels[["0"]], "(events / n)") := sprintf("%d / %d", ev_counts$ev[ev_counts$trt == 0], ev_counts$n[ev_counts$trt == 0]),
     "Hazard Ratio (95% CrI)" = sprintf("%.2f (%.2f, %.2f)",
                                        hr["median"], hr["lower"], hr["upper"]))
+
+  if (posterior_probability) {
+    # The grid point at a log hazard ratio of 0 is split evenly between the two sides
+    at_null <- abs(beta) < grid_step / 2
+    pr_below_1 <- sum(weights[beta < 0 & !at_null]) + sum(weights[at_null]) / 2
+    out_tbl[["Pr(HR < 1)"]] <- if (pr_below_1 > 0.999) ">0.999" else if (pr_below_1 < 0.001) "<0.001" else sprintf("%.3f", pr_below_1)
+  }
 
   result_table <- kable(out_tbl, format = "html", align = "l") %>%
     kable_styling("striped", full_width = FALSE, position = "left")
@@ -6319,9 +6390,10 @@ closed_covariate_balance_smd <- function(population_list, covariates, flag_thres
 #' }
 closed_nsaid_covariate_balance <- function(analytic, control_arm = "Group A", blinded = FALSE) {
   if (blinded) {
+    dummy_labels <- blinded_arm_labels(analytic$treatment_arm, control_arm)
     digit_sum <- sapply(strsplit(gsub("[^0-9]", "", as.character(analytic$study_id)), ""),
                         function(d) sum(as.integer(d)))
-    analytic <- analytic %>% mutate(treatment_arm = ifelse(digit_sum %% 2 == 0, "Group A", "Group B"))
+    analytic <- analytic %>% mutate(treatment_arm = ifelse(digit_sum %% 2 == 0, dummy_labels[1], dummy_labels[2]))
   }
 
   # Arm-label validation, replicated from closed_survival_analysis_bayes_poisson:
@@ -6448,9 +6520,10 @@ closed_bpi_day90_gaussian <- function(analytic, score_construct, outcome_label,
 
   # Mirrors the blinding in closed_survival_analysis_bayes_poisson.
   if (blinded) {
+    dummy_labels <- blinded_arm_labels(analytic$treatment_arm, control_arm)
     digit_sum <- sapply(strsplit(gsub("[^0-9]", "", as.character(analytic$study_id)), ""),
                         function(d) sum(as.integer(d)))
-    analytic <- analytic %>% mutate(treatment_arm = ifelse(digit_sum %% 2 == 0, "Group A", "Group B"))
+    analytic <- analytic %>% mutate(treatment_arm = ifelse(digit_sum %% 2 == 0, dummy_labels[1], dummy_labels[2]))
   }
 
   # Arm-label validation, replicated from closed_survival_analysis_bayes_poisson:
@@ -6929,16 +7002,17 @@ closed_ni_tipping_ids <- function(analytic, p_control, p_treatment, seed,
     arrange(study_id)
 
   if (blinded) {
+    dummy_labels <- blinded_arm_labels(analytic$treatment_arm, control_arm)
     digit_sum <- sapply(strsplit(gsub("[^0-9]", "", as.character(pool$study_id)), ""),
                         function(d) sum(as.integer(d)))
-    pool <- pool %>% mutate(selection_arm = ifelse(digit_sum %% 2 == 0, "Group A", "Group B"))
+    pool <- pool %>% mutate(selection_arm = ifelse(digit_sum %% 2 == 0, dummy_labels[1], dummy_labels[2]))
   } else {
     pool <- pool %>% mutate(selection_arm = treatment_arm)
   }
 
   # Arm-label validation: a control_arm absent from the selection labels would
   # silently classify the whole pool as the treatment arm.
-  selection_levels <- if (blinded) c("Group A", "Group B") else
+  selection_levels <- if (blinded) dummy_labels else
     unique(stats::na.omit(analytic$treatment_arm))
   if (!control_arm %in% selection_levels) {
     stop(sprintf("control_arm \"%s\" does not appear among the selection arm labels (%s)",
@@ -7040,6 +7114,34 @@ closed_adherent_days_percent <- function(analytic, total_days = 21) {
 # from real labels. With blinded = FALSE the actual assignment must be supplied and the
 # control arm named; dummy assignments are never generated silently.
 
+#' The two arm labels of a closed table
+#'
+#' Data labelled Group A / Group B (or with no arm yet) gives exactly those two labels, in that order. Any other
+#' pair of treatment names, such as SEXTANT and SOC, is taken from treatment_arm in alphabetical order.
+#'
+#' @param arm_values treatment_arm values, usually analytic$treatment_arm
+#' @noRd
+closed_arm_labels <- function(arm_values) {
+  default_arms <- c("Group A", "Group B")
+  found <- unique(stats::na.omit(as.character(arm_values)))
+  if (length(found) == 0 || any(default_arms %in% found)) {
+    default_arms
+  } else {
+    closed_arms_with_fake(arm_values)$arms
+  }
+}
+
+#' Labels for the dummy arms of a blinded table
+#'
+#' Group A / Group B unless control_arm is another name, in which case the names in treatment_arm.
+#'
+#' @param arm_values treatment_arm values, usually analytic$treatment_arm
+#' @param control_arm treatment_arm value of the control arm
+#' @noRd
+blinded_arm_labels <- function(arm_values, control_arm) {
+  if (control_arm %in% c("Group A", "Group B")) c("Group A", "Group B") else closed_arm_labels(arm_values)
+}
+
 #' Save and restore the caller's random-number state
 #' @noRd
 save_rng_state <- function() {
@@ -7102,7 +7204,8 @@ validate_assignment_map <- function(map, ids) {
 #' Resolve the treatment assignment used by an analysis
 #' @noRd
 resolve_treatment_assignment <- function(analytic, blinded = FALSE, assignment_map = NULL, seed = 20260922,
-                                         control_arm = "Group A", labels = c("Group A", "Group B"),
+                                         control_arm = "Group A",
+                                         labels = blinded_arm_labels(analytic[["treatment_arm"]], control_arm),
                                          allocation = c(1, 1)) {
   if (inherits(assignment_map, "treatment_assignment")) return(assignment_map)
   ids <- enrolled_study_ids(analytic)

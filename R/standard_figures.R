@@ -1506,6 +1506,46 @@ cumulative_enrollment_goals <- function(analytic, start_date, end_date, particip
   return(img_tag)
 }  
 
+#' Final consort statuses at a follow-up period
+#'
+#' Replaces the final statuses in the analytic data set with the ones at final_period, worked out from the Overall
+#' rows of followup_data. Used by consort_diagram and closed_consort_diagram.
+#'
+#' @param analytic analytic data set
+#' @param final_period follow-up period as named in followup_data, e.g. "6 Month"
+#'
+#' @return The analytic data set with completed, not_completed, not_expected, missed_final_followup,
+#' incomplete_final_followup and active set at final_period.
+#' @noRd
+consort_status_from_followup <- function(analytic, final_period){
+  period_status <- analytic %>% 
+    select(study_id, followup_data) %>% 
+    filter(!is.na(followup_data)) %>% 
+    unzip_long_file(followup_data, into = c("redcap_event_name", "followup_period", "form", "status", "form_dates"), 
+                    row_sep = ";", col_sep = ",") %>% 
+    filter(followup_period == final_period & form == "Overall") %>% 
+    mutate(period_status = na_if(status, "NA")) %>% 
+    select(study_id, period_status)
+  
+  if(nrow(period_status) == 0){
+    stop("followup_data has no Overall rows for final_period \"", final_period, "\"")
+  }
+  
+  # A withdrawal or death dated after the period's window leaves that period's own status in place
+  analytic <- analytic %>% 
+    left_join(period_status, by = "study_id") %>% 
+    mutate(completed = str_detect(period_status, "^Complete") %in% TRUE,
+           not_completed = !completed & !is.na(not_completed_reason),
+           after_window = period_status %in% c("Missed", "Incomplete", "Not Started") & !is.na(not_expected_date),
+           not_expected = !completed & !is.na(not_expected_reason) & !after_window,
+           missed_final_followup = period_status %in% "Missed" & !not_completed & !not_expected,
+           incomplete_final_followup = period_status %in% "Incomplete" & !not_completed & !not_expected,
+           active = enrolled %in% TRUE & !completed & !not_completed & !not_expected & 
+             !missed_final_followup & !incomplete_final_followup)
+  
+  return(analytic)
+}
+
 #' Consort Diagram
 #'
 #' @description 
@@ -1549,30 +1589,7 @@ consort_diagram <- function(analytic, final_period="12 Month", definitive_event 
                       "Boolean", "Boolean", "Boolean", "Boolean", "Boolean", "Boolean", 
                       "Boolean", "Boolean", "Boolean", "Boolean", "Date"))
   if(status_from_followup){
-    period_status <- analytic %>% 
-      select(study_id, followup_data) %>% 
-      filter(!is.na(followup_data)) %>% 
-      unzip_long_file(followup_data, into = c("redcap_event_name", "followup_period", "form", "status", "form_dates"), 
-                      row_sep = ";", col_sep = ",") %>% 
-      filter(followup_period == final_period & form == "Overall") %>% 
-      mutate(period_status = na_if(status, "NA")) %>% 
-      select(study_id, period_status)
-    
-    if(nrow(period_status) == 0){
-      stop("followup_data has no Overall rows for final_period \"", final_period, "\"")
-    }
-    
-    # A withdrawal or death dated after the period's window leaves that period's own status in place
-    analytic <- analytic %>% 
-      left_join(period_status, by = "study_id") %>% 
-      mutate(completed = str_detect(period_status, "^Complete") %in% TRUE,
-             not_completed = !completed & !is.na(not_completed_reason),
-             after_window = period_status %in% c("Missed", "Incomplete", "Not Started") & !is.na(not_expected_date),
-             not_expected = !completed & !is.na(not_expected_reason) & !after_window,
-             missed_final_followup = period_status %in% "Missed" & !not_completed & !not_expected,
-             incomplete_final_followup = period_status %in% "Incomplete" & !not_completed & !not_expected,
-             active = enrolled %in% TRUE & !completed & !not_completed & !not_expected & 
-               !missed_final_followup & !incomplete_final_followup)
+    analytic <- consort_status_from_followup(analytic, final_period)
   }
   
   df <- analytic %>% 

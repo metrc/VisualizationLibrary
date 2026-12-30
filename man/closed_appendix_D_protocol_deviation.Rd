@@ -4,10 +4,12 @@
 \alias{closed_appendix_D_protocol_deviation}
 \title{Appendix D: Listing of any protocol deviations for closed report}
 \usage{
-closed_appendix_D_protocol_deviation(analytic)
+closed_appendix_D_protocol_deviation(analytic, by_arm = FALSE)
 }
 \arguments{
 \item{analytic}{analytic data set that must include study_id, protocol_deviation_data or protocol_deviation_full_data}
+
+\item{by_arm}{defaults to FALSE. TRUE lists the deviations under a heading for each treatment_arm; needs treatment_arm}
 }
 \value{
 HTML.
