@@ -4,13 +4,24 @@
 \alias{closed_bioburden_logit_table}
 \title{Adjusted odds of a positive culture at definitive closure}
 \usage{
-closed_bioburden_logit_table(analytic, adjust_for = c())
+closed_bioburden_logit_table(
+  analytic, adjust_for = c(), outcome_construct = NULL,
+  outcome_label = "a positive culture", covariate_labels = c()
+)
 }
 \arguments{
 \item{analytic}{analytic dataset with study_id, enrolled, treatment_arm,
 dwc_culture_result and every covariate in adjust_for}
 
 \item{adjust_for}{character vector of covariate constructs (default none)}
+
+\item{outcome_construct}{defaults to NULL, a positive culture. Name of a Boolean
+construct to model instead, among tested participants who have a value for it}
+
+\item{outcome_label}{what outcome_construct measures, for the footnote}
+
+\item{covariate_labels}{named character vector, construct = label, to name the
+covariate terms (default none, which shows the model's own term names)}
 }
 \value{
 html table
@@ -21,7 +32,7 @@ enrolled participants: Positive vs Negative) on treatment arm plus the
 baseline covariates that show imbalance by arm. The first arm label in sort
 order is compared with the second (the reference). Covariates whose values
 are all numbers enter as numbers, the rest as factors. Reports odds ratio,
-95% Wald confidence interval and p-value for each model term. Built for the
+95\% Wald confidence interval and p-value for each model term. Built for the
 SEXTANT SAP (section 10.4).
 }
 \examples{

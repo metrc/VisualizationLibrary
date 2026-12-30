@@ -5000,13 +5000,16 @@ closed_overall_complications <- function(analytic, relatedness=TRUE, WB=NULL, br
 #' This is the closed version of the overall_saes_by_relatedness function; see its documentation for details.
 #'
 #' @param analytic analytic data set that must include study_id, treatment_arm, sae_data
+#' @param five_levels defaults to FALSE, which shows the medical monitor's seven levels. TRUE groups them into
+#' Definitely, Probably, Possibly, Unlikely (possibly not and probably not related) and Unrelated (definitely not
+#' related), and keeps Unable to Determine and Not Yet Assessed as their own rows
 #'
 #' @return html table
 #' @export
 #'
 #' @examples
 #' closed_overall_saes_by_relatedness("Replace with Analytic Tibble")
-closed_overall_saes_by_relatedness <- function(analytic){
+closed_overall_saes_by_relatedness <- function(analytic, five_levels = FALSE){
   confirm_stability_of_related_visual('overall_saes_by_relatedness', 'dacfd92c7b47abc44afac3cdde06a5e9')
   
   analytic <- if_needed_generate_example_data(
@@ -5027,10 +5030,20 @@ closed_overall_saes_by_relatedness <- function(analytic){
                                        "sae_dt_event", "age", "sae_relatedness_injury", "sae_relatedness_treatment",
                                        "sae_outcome", "sae_describe"),
                     row_sep = ";new_row: ", col_sep = "\\|") %>%
-    mutate(relatedness_val = ifelse(sae_relatedness_treatment %in% rel_levels, sae_relatedness_treatment, "Not Yet Assessed"),
-           relatedness_val = factor(relatedness_val, levels = rel_levels))
+    mutate(relatedness_val = ifelse(sae_relatedness_treatment %in% rel_levels, sae_relatedness_treatment, "Not Yet Assessed"))
+  
+  if (five_levels) {
+    rel_levels <- c("Definitely Related", "Probably Related", "Possibly Related", "Unlikely Related", "Unrelated",
+                    "Unable to Determine", "Not Yet Assessed")
+    sae_df <- sae_df %>%
+      mutate(relatedness_val = case_when(
+        relatedness_val %in% c("Possibly Not Related", "Probably Not Related") ~ "Unlikely Related",
+        relatedness_val == "Definitely Not Related" ~ "Unrelated",
+        TRUE ~ relatedness_val))
+  }
   
   final_table <- sae_df %>%
+    mutate(relatedness_val = factor(relatedness_val, levels = rel_levels)) %>%
     group_by(relatedness_val, .drop = FALSE) %>%
     summarise(N_A = sum(treatment_arm %in% arms[1]),
               PTs_A = n_distinct(study_id[treatment_arm %in% arms[1]]),
@@ -8626,6 +8639,10 @@ closed_qualitative_review_summary <- function(analytic, review_construct = "appe
 #'
 #' @param analytic analytic dataset with study_id, enrolled, treatment_arm,
 #' dwc_culture_result, dwc_culture_num_organisms
+#' @param pathogen_categories defaults to FALSE. TRUE adds rows for the pathogen
+#' category of each positive culture (gram-positive only, gram-negative only, both,
+#' not classified) and for any gram-positive and any gram-negative organism, with
+#' tests by arm. Needs dwc_culture_any_gram_positive and dwc_culture_any_gram_negative
 #'
 #' @return html table
 #' @export
@@ -8634,7 +8651,7 @@ closed_qualitative_review_summary <- function(analytic, review_construct = "appe
 #' \dontrun{
 #' closed_bioburden_culture_results(analytic)
 #' }
-closed_bioburden_culture_results <- function(analytic) {
+closed_bioburden_culture_results <- function(analytic, pathogen_categories = FALSE) {
   confirm_stability_of_related_visual('bioburden_culture_results', 'e877395ee2a100b2a8d8e011ae486cb1')
 
   format_p <- function(p) {
@@ -8655,6 +8672,16 @@ closed_bioburden_culture_results <- function(analytic) {
             sum(is.na(df$dwc_culture_result)))
     )
   }
+  category_labels <- c("Gram-positive only", "Gram-negative only", "Gram-positive and gram-negative",
+                       "Not classified")
+  any_labels <- c("Any gram-positive organism", "Any gram-negative organism")
+  pathogen_rows <- function(df) {
+    tibble(
+      label = c("Pathogen category of positive cultures", category_labels, any_labels),
+      n = c(NA, vapply(category_labels, function(l) sum(df$pathogen_category %in% l), numeric(1)),
+            sum(df$gram_positive %in% TRUE), sum(df$gram_negative %in% TRUE))
+    )
+  }
   arm_test <- function(tab) {
     if (any(dim(tab) < 2) || sum(tab) == 0) {
       list(p = NA_real_, mark = "")
@@ -8672,9 +8699,23 @@ closed_bioburden_culture_results <- function(analytic) {
                  length(arms), paste(arms, collapse = ", ")))
   }
 
+  if (pathogen_categories) {
+    df <- df %>%
+      mutate(gram_positive = as.logical(dwc_culture_any_gram_positive),
+             gram_negative = as.logical(dwc_culture_any_gram_negative),
+             pathogen_category = case_when(
+               !(dwc_culture_result %in% "Positive") ~ NA_character_,
+               gram_positive & gram_negative ~ "Gram-positive and gram-negative",
+               gram_positive & !gram_negative ~ "Gram-positive only",
+               !gram_positive & gram_negative ~ "Gram-negative only",
+               TRUE ~ "Not classified"))
+  }
+
   by_arm <- lapply(arms, function(a) {
     sub <- df %>% filter(treatment_arm == a)
-    bioburden_rows(sub) %>% transmute(label, !!a := format_count_percent(n, nrow(sub)))
+    rows <- bioburden_rows(sub)
+    if (pathogen_categories) rows <- bind_rows(rows, pathogen_rows(sub))
+    rows %>% transmute(label, !!a := ifelse(is.na(n), "", format_count_percent(n, nrow(sub))))
   })
   merged <- Reduce(function(x, y) left_join(x, y, by = "label"), by_arm)
 
@@ -8686,10 +8727,26 @@ closed_bioburden_culture_results <- function(analytic) {
     mutate(n_org = ifelse(as.numeric(dwc_culture_num_organisms) >= 3, "3+", as.character(dwc_culture_num_organisms)))
   org_test <- arm_test(table(positive$treatment_arm, positive$n_org))
 
+  category_test <- gp_test <- gn_test <- list(p = NA_real_, mark = "")
+  pathogen_notes <- NULL
+  if (pathogen_categories) {
+    classified <- tested %>%
+      mutate(pathogen_category = ifelse(dwc_culture_result == "Negative", "No growth", pathogen_category)) %>%
+      filter(pathogen_category != "Not classified")
+    category_test <- arm_test(table(classified$treatment_arm, classified$pathogen_category))
+    gp_test <- arm_test(table(tested$treatment_arm, tested$gram_positive))
+    gn_test <- arm_test(table(tested$treatment_arm, tested$gram_negative))
+    pathogen_notes <- c("P-value for pathogen category: gram-positive only, gram-negative only, both, or no growth, among tested participants with a classified result.",
+                        "P-values for any gram-positive and any gram-negative: that organism vs none, among tested participants with a known answer. A participant can count in both rows.")
+  }
+
   out <- merged %>%
     mutate(`P-value` = case_when(
       label == "Positive" ~ paste0(format_p(pos_test$p), pos_test$mark),
       label == "1 organism" ~ paste0(format_p(org_test$p), org_test$mark),
+      label == "Pathogen category of positive cultures" ~ paste0(format_p(category_test$p), category_test$mark),
+      label == any_labels[1] ~ paste0(format_p(gp_test$p), gp_test$mark),
+      label == any_labels[2] ~ paste0(format_p(gn_test$p), gn_test$mark),
       TRUE ~ ""
     )) %>%
     select(label, all_of(arms), `P-value`)
@@ -8700,9 +8757,10 @@ closed_bioburden_culture_results <- function(analytic) {
   table <- kable(out, format = "html", align = "l") %>%
     kable_styling("striped", full_width = FALSE, position = "left") %>%
     add_header_above(header) %>%
-    add_indent(2:4) %>%
+    add_indent(if (pathogen_categories) c(2:4, 9:12) else 2:4) %>%
     add_footnote(c("P-value for Positive: positive vs negative culture among tested participants.",
                    "P-value for organisms: number of organisms (1, 2, 3+) among positive cultures.",
+                   pathogen_notes,
                    "Chi-square test; * marks Fisher's exact test, used when an expected count is under 5."),
                  notation = "number")
   return(table)
@@ -8723,6 +8781,11 @@ closed_bioburden_culture_results <- function(analytic) {
 #' @param analytic analytic dataset with study_id, enrolled, treatment_arm,
 #' dwc_culture_result and every covariate in adjust_for
 #' @param adjust_for character vector of covariate constructs (default none)
+#' @param outcome_construct defaults to NULL, a positive culture. Name of a Boolean
+#' construct to model instead, among tested participants who have a value for it
+#' @param outcome_label what outcome_construct measures, for the footnote
+#' @param covariate_labels named character vector, construct = label, to name the
+#' covariate terms (default none, which shows the model's own term names)
 #'
 #' @return html table
 #' @export
@@ -8731,7 +8794,8 @@ closed_bioburden_culture_results <- function(analytic) {
 #' \dontrun{
 #' closed_bioburden_logit_table(analytic, adjust_for = c("tobacco_use", "iss"))
 #' }
-closed_bioburden_logit_table <- function(analytic, adjust_for = c()) {
+closed_bioburden_logit_table <- function(analytic, adjust_for = c(), outcome_construct = NULL,
+                                         outcome_label = "a positive culture", covariate_labels = c()) {
   format_p <- function(p) {
     ifelse(is.na(p), "", ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)))
   }
@@ -8752,10 +8816,18 @@ closed_bioburden_logit_table <- function(analytic, adjust_for = c()) {
     filter(dwc_culture_result %in% c("Positive", "Negative")) %>%
     mutate(positive = as.integer(dwc_culture_result == "Positive"),
            arm = factor(treatment_arm, levels = rev(arms)))
+  if (!is.null(outcome_construct)) {
+    df <- df %>%
+      mutate(positive = as.integer(as.logical(.data[[outcome_construct]]))) %>%
+      filter(!is.na(positive))
+  }
 
   for (cv in adjust_for) {
     num <- suppressWarnings(as.numeric(df[[cv]]))
-    df[[cv]] <- if (all(is.na(num) == is.na(df[[cv]]))) num else factor(df[[cv]])
+    # A "Missing" level goes last so that it is never the reference
+    value_levels <- sort(unique(as.character(df[[cv]])))
+    value_levels <- c(setdiff(value_levels, "Missing"), intersect("Missing", value_levels))
+    df[[cv]] <- if (all(is.na(num) == is.na(df[[cv]]))) num else factor(df[[cv]], levels = value_levels)
   }
 
   fml <- stats::as.formula(paste("positive ~ arm", paste(c("", adjust_for), collapse = " + ")))
@@ -8767,7 +8839,14 @@ closed_bioburden_logit_table <- function(analytic, adjust_for = c()) {
   se <- co[, "Std. Error"]
   term <- rownames(co)
   term <- ifelse(term == paste0("arm", arms[1]), paste0(arms[1], " vs ", arms[2]), term)
-  n_model <- nrow(stats::model.frame(fit))
+  for (cv in intersect(adjust_for, names(covariate_labels))) {
+    is_cv <- startsWith(term, cv)
+    level <- substring(term[is_cv], nchar(cv) + 1)
+    reference <- if (is.factor(df[[cv]])) paste0(" vs ", levels(df[[cv]])[1]) else ""
+    term[is_cv] <- paste0(covariate_labels[[cv]], ifelse(level == "", "", paste0(": ", level, reference)))
+  }
+  fitted_rows <- stats::model.frame(fit)
+  n_model <- nrow(fitted_rows)
 
   out <- tibble(
     Term = term,
@@ -8778,12 +8857,248 @@ closed_bioburden_logit_table <- function(analytic, adjust_for = c()) {
 
   table <- kable(out, format = "html", align = "l") %>%
     kable_styling("striped", full_width = FALSE, position = "left") %>%
-    add_footnote(c(sprintf("Logistic regression of a positive culture among %d tested enrolled participants (%d positive).",
-                           n_model, sum(df$positive, na.rm = TRUE)),
-                   if (length(adjust_for) == 0) "Unadjusted: no imbalanced covariates were given." else
-                     paste("Adjusted for:", paste(adjust_for, collapse = ", "))),
+    add_footnote(c(if (is.null(outcome_construct))
+                     sprintf("Logistic regression of a positive culture among %d tested enrolled participants (%d positive).",
+                             n_model, sum(fitted_rows$positive)) else
+                     sprintf("Logistic regression of %s among %d tested enrolled participants (%d with it).",
+                             outcome_label, n_model, sum(fitted_rows$positive)),
+                   if (length(adjust_for) == 0) "Not adjusted for any covariate." else
+                     paste("Adjusted for:", paste(ifelse(adjust_for %in% names(covariate_labels),
+                                                         covariate_labels[adjust_for], adjust_for), collapse = ", "))),
                  notation = "number")
   return(table)
+}
+
+
+#' Baseline covariates imbalanced by arm, for covariate adjustment
+#'
+#' @description
+#' Picks the covariates a model should adjust for when a SAP says to adjust for
+#' those that are imbalanced by treatment arm. The balance measure is the largest
+#' absolute standardized mean difference (SMD) over a covariate's levels, with the
+#' same formulas as closed_covariate_balance_smd. Covariates at or above
+#' adjust_threshold are taken largest first until the model would have more than one
+#' term, counting the arm, for every events_per_term participants in the smaller
+#' outcome group; one that does not fit is skipped. Before that, a categorical
+#' covariate missing for more than 5 percent of participants gets a "Missing" level,
+#' and a continuous one is filled with its median. Never uses p-values.
+#'
+#' @param analytic analytic dataset with treatment_arm and every covariate, already
+#' filtered to the participants the model will use
+#' @param covariates list of list(construct, label, type), type "continuous" or
+#' "categorical"
+#' @param outcome logical vector, one per row of analytic, used only for the limit on
+#' the number of terms
+#' @param control_arm treatment_arm value of the control arm
+#' @param adjust_threshold SMD at or above which a covariate is imbalanced (default 0.20)
+#' @param events_per_term participants in the smaller outcome group needed per model
+#' term (default 10)
+#'
+#' @return list: table (html, one row per covariate), selected (constructs to adjust
+#' for), left_out (imbalanced constructs that did not fit), data (analytic with the
+#' covariates prepared as described)
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' closed_imbalanced_covariates(analytic, list(list(construct = "iss", label = "ISS", type = "continuous")),
+#'                              outcome = analytic$dwc_culture_result == "Positive", control_arm = "SOC")
+#' }
+closed_imbalanced_covariates <- function(analytic, covariates, outcome, control_arm = "Group B",
+                                         adjust_threshold = 0.20, events_per_term = 10) {
+  constructs <- vapply(covariates, function(cov) cov$construct, character(1))
+  missing_cols <- setdiff(constructs, names(analytic))
+  if (length(missing_cols) > 0) {
+    stop("covariates not in the analytic dataset: ", paste(missing_cols, collapse = ", "))
+  }
+  if (!control_arm %in% analytic$treatment_arm) {
+    stop("control_arm \"", control_arm, "\" does not appear in treatment_arm")
+  }
+  treated <- analytic$treatment_arm != control_arm
+  smd <- function(x) {
+    m <- c(mean(x[treated %in% TRUE], na.rm = TRUE), mean(x[treated %in% FALSE], na.rm = TRUE))
+    v <- if (all(x %in% c(0, 1, NA))) m * (1 - m) else
+      c(stats::var(x[treated %in% TRUE], na.rm = TRUE), stats::var(x[treated %in% FALSE], na.rm = TRUE))
+    pooled <- sqrt(sum(v) / 2)
+    if (is.na(pooled) || pooled == 0) 0 else abs(m[1] - m[2]) / pooled
+  }
+
+  rows <- list()
+  for (cov in covariates) {
+    x <- as.character(analytic[[cov$construct]])
+    n_missing <- sum(is.na(x))
+    often_missing <- n_missing > 0.05 * length(x)
+    if (cov$type == "continuous") {
+      x <- suppressWarnings(as.numeric(x))
+      size <- smd(x)
+      terms <- 1
+      if (often_missing) x[is.na(x)] <- stats::median(x, na.rm = TRUE)
+    } else {
+      if (often_missing) x[is.na(x)] <- "Missing"
+      levels_found <- sort(unique(stats::na.omit(x)))
+      size <- if (length(levels_found) < 2) 0 else
+        max(vapply(levels_found, function(l) smd(as.numeric(x == l)), numeric(1)))
+      terms <- max(length(levels_found) - 1, 0)
+    }
+    analytic[[cov$construct]] <- x
+    rows[[length(rows) + 1]] <- tibble(construct = cov$construct, label = cov$label, smd = size, terms = terms,
+                                       n_missing = n_missing)
+  }
+
+  ranked <- bind_rows(rows) %>% arrange(desc(smd))
+  room <- floor(min(sum(outcome %in% TRUE), sum(outcome %in% FALSE)) / events_per_term) - 1
+  selected <- c()
+  for (i in which(ranked$smd >= adjust_threshold & ranked$terms > 0)) {
+    if (ranked$terms[i] <= room) {
+      selected <- c(selected, ranked$construct[i])
+      room <- room - ranked$terms[i]
+    }
+  }
+  left_out <- setdiff(ranked$construct[ranked$smd >= adjust_threshold], selected)
+
+  table <- ranked %>%
+    transmute(Covariate = label, `Largest SMD` = sprintf("%.2f", smd), Missing = n_missing,
+              `Used to Adjust` = case_when(construct %in% selected ~ "Yes",
+                                           construct %in% left_out ~ "No: too few outcomes",
+                                           TRUE ~ "No: balanced")) %>%
+    kable(format = "html", align = "l") %>%
+    kable_styling("striped", full_width = FALSE, position = "left")
+
+  list(table = table, selected = selected, left_out = left_out, data = analytic)
+}
+
+
+#' Treatment effect within subgroups with interaction tests
+#'
+#' @description
+#' For each subgroup level: events and participants by arm, the Kaplan-Meier
+#' probability of the event by outcome_length in each arm, their difference with a 95
+#' percent CI, and the Bayesian Cox hazard ratio with its 95 percent credible interval
+#' and Pr(HR < 1), using the methods of closed_survival_analysis_kaplan_meier and
+#' closed_bayes_cox_supportive. For each two-level subgroup: the ratio of the two hazard
+#' ratios (first level over second) from the two posteriors, and the p-value of a
+#' likelihood ratio test for arm by subgroup interaction in a Cox model stratified by
+#' subgroup. Events on day 0 are left out. Participants whose value is in no level are
+#' left out of that subgroup and counted in a footnote.
+#'
+#' @param analytic analytic dataset with study_id, enrolled, treatment_arm, the outcome
+#' constructs and every subgroup construct
+#' @param subgroups named list, label = list(construct = "name", levels = list("Level
+#' label" = c("value", "value"), ...))
+#' @param type_construct outcome type column name ("event" or "check")
+#' @param days_construct outcome day column name
+#' @param outcome_length follow-up horizon in days
+#' @param control_arm treatment_arm value of the control arm
+#' @param arm_labels c("0" = control label, "1" = treatment label)
+#' @param treatment_prior_sd prior standard deviation of the log hazard ratio in each level
+#' @param min_events fewest events in a level for its estimates to be shown (default 5)
+#'
+#' @return html table
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' closed_subgroup_interaction_table(analytic,
+#'   subgroups = list("Smoking" = list(construct = "tobacco_use",
+#'     levels = list("Current" = "Current", "Not current" = c("Former", "Never")))),
+#'   type_construct = "deep_ssi_primary_type", days_construct = "deep_ssi_primary_days",
+#'   outcome_length = 182, control_arm = "SOC", arm_labels = c("0" = "SOC", "1" = "SEXTANT"))
+#' }
+closed_subgroup_interaction_table <- function(analytic, subgroups, type_construct, days_construct, outcome_length,
+                                              control_arm = "Group B", arm_labels = c(`0` = "Control", `1` = "Treatment"),
+                                              treatment_prior_sd = 1, min_events = 5) {
+  format_p <- function(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+  not_shown <- "Not estimable"
+
+  base <- analytic %>%
+    filter(enrolled, !is.na(treatment_arm)) %>%
+    mutate(trt = as.integer(treatment_arm != control_arm),
+           days = suppressWarnings(as.numeric(.data[[days_construct]])),
+           event = case_when(.data[[type_construct]] == "event" ~ 1, .data[[type_construct]] == "check" ~ 0),
+           entry_day_one = "1") %>%
+    filter(!is.na(days), !is.na(event), !(event == 1 & days == 0))
+  if (length(unique(base$trt)) != 2) stop("expected exactly two treatment arms, one of them control_arm")
+
+  level_row <- function(df, level) {
+    counts <- vapply(1:0, function(a) sprintf("%d / %d", sum(df$event[df$trt == a]), sum(df$trt == a)), character(1))
+    row <- tibble(level = level, n1 = counts[1], n0 = counts[2], km1 = not_shown, km0 = not_shown, diff = not_shown,
+                  hr = not_shown, pr = "")
+    fit <- NULL
+    if (sum(df$event) >= min_events && length(unique(df$trt)) == 2) {
+      km <- summary(survfit(Surv(days, event) ~ trt, data = df, conf.type = "log-log"), times = outcome_length, extend = TRUE)
+      risk <- 1 - km$surv
+      gap <- risk[2] - risk[1]
+      half <- stats::qnorm(0.975) * sqrt(sum(km$std.err^2))
+      row$km1 <- sprintf("%.1f", 100 * risk[2])
+      row$km0 <- sprintf("%.1f", 100 * risk[1])
+      row$diff <- if (is.finite(half)) sprintf("%.1f (%.1f, %.1f)", 100 * gap, 100 * (gap - half), 100 * (gap + half)) else sprintf("%.1f", 100 * gap)
+      # Only the model's own sparse-data stops count as not estimable; any other error stops the report
+      fit <- tryCatch(
+        closed_bayes_cox_supportive(df %>% select(-days, -event, -trt), type_construct = type_construct, days_construct = days_construct,
+                                    outcome_length = outcome_length, entry_construct = "entry_day_one",
+                                    control_arm = control_arm, treatment_prior_sd = treatment_prior_sd,
+                                    grid_step = 0.005, return_fit = TRUE, arm_labels = arm_labels),
+        error = function(e) {
+          if (!grepl("grid gate failed|no events|one-arm risk set", conditionMessage(e))) stop(e)
+          NULL
+        })
+      if (!is.null(fit)) {
+        est <- fit$posterior$hazard_ratio
+        below <- sum(fit$posterior$weights[fit$posterior$grid < -1e-9]) +
+          sum(fit$posterior$weights[abs(fit$posterior$grid) <= 1e-9]) / 2
+        row$hr <- sprintf("%.2f (%.2f, %.2f)", est["median"], est["lower"], est["upper"])
+        row$pr <- if (below > 0.999) ">0.999" else if (below < 0.001) "<0.001" else sprintf("%.3f", below)
+      }
+    }
+    list(row = row, fit = fit)
+  }
+
+  rows <- list(); index <- c(); left_out <- c()
+  for (name in names(subgroups)) {
+    spec <- subgroups[[name]]
+    value <- as.character(base[[spec$construct]])
+    level_of <- rep(NA_character_, nrow(base))
+    for (l in names(spec$levels)) level_of[value %in% spec$levels[[l]]] <- l
+    df <- base %>% mutate(sg = level_of) %>% filter(!is.na(sg))
+    left_out <- c(left_out, sprintf("%s: %d", name, nrow(base) - nrow(df)))
+
+    results <- lapply(names(spec$levels), function(l) level_row(df %>% filter(sg == l), l))
+    p <- NA_real_
+    estimable <- all(vapply(results, function(r) !is.null(r$fit), logical(1)))
+    if (estimable) {
+      df$sg <- factor(df$sg, levels = names(spec$levels))
+      common <- coxph(Surv(days, event) ~ trt + strata(sg), data = df)
+      separate <- suppressWarnings(coxph(Surv(days, event) ~ trt:sg + strata(sg), data = df))
+      p <- stats::pchisq(2 * (separate$loglik[2] - common$loglik[2]), df = length(spec$levels) - 1, lower.tail = FALSE)
+    }
+    interaction <- tibble(level = "Interaction", n1 = "", n0 = "", km1 = "", km0 = "", diff = "", hr = "", pr = "",
+                          p = if (is.na(p)) not_shown else format_p(p))
+    if (estimable && length(results) == 2) {
+      # The log ratio of hazard ratios is a difference of two independent grid posteriors
+      a <- results[[1]]$fit$posterior; b <- results[[2]]$fit$posterior
+      weights <- pmax(stats::convolve(a$weights, b$weights, type = "open"), 0)
+      grid <- seq(a$grid[1] - b$grid[length(b$grid)], by = a$grid[2] - a$grid[1], length.out = length(weights))
+      cdf <- cumsum(weights) / sum(weights)
+      q <- exp(vapply(c(0.5, 0.025, 0.975), function(pr) grid[which(cdf >= pr)[1]], numeric(1)))
+      interaction$level <- sprintf("Interaction (ratio of hazard ratios, %s / %s)", results[[1]]$row$level, results[[2]]$row$level)
+      interaction$hr <- sprintf("%.2f (%.2f, %.2f)", q[1], q[2], q[3])
+    }
+    block <- bind_rows(lapply(results, function(r) r$row %>% mutate(p = "")), interaction)
+    rows[[length(rows) + 1]] <- block
+    index <- c(index, stats::setNames(nrow(block), name))
+  }
+
+  out <- bind_rows(rows)
+  colnames(out) <- c(" ", paste(arm_labels[["1"]], "(events / n)"), paste(arm_labels[["0"]], "(events / n)"),
+                     paste(arm_labels[["1"]], "(%)"), paste(arm_labels[["0"]], "(%)"), "Difference (95% CI)",
+                     "Hazard Ratio (95% CrI)", "Pr(HR < 1)", "Interaction P-value")
+  kable(out, format = "html", align = "l") %>%
+    pack_rows(index = index, label_row_css = "text-align:left") %>%
+    kable_styling("striped", full_width = FALSE, position = "left") %>%
+    add_footnote(c(sprintf("Percentages are Kaplan-Meier probabilities of the event by day %d.", outcome_length),
+                   sprintf("Not estimable: fewer than %d events in the level, or too few to fit the model.", min_events),
+                   paste0("Participants in no level, left out: ", paste(left_out, collapse = "; "), ".")),
+                 notation = "number")
 }
 
 

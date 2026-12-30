@@ -4,11 +4,16 @@
 \alias{closed_bioburden_culture_results}
 \title{Wound bioburden at definitive closure by treatment group}
 \usage{
-closed_bioburden_culture_results(analytic)
+closed_bioburden_culture_results(analytic, pathogen_categories = FALSE)
 }
 \arguments{
 \item{analytic}{analytic dataset with study_id, enrolled, treatment_arm,
 dwc_culture_result, dwc_culture_num_organisms}
+
+\item{pathogen_categories}{defaults to FALSE. TRUE adds rows for the pathogen
+category of each positive culture (gram-positive only, gram-negative only, both,
+not classified) and for any gram-positive and any gram-negative organism, with
+tests by arm. Needs dwc_culture_any_gram_positive and dwc_culture_any_gram_negative}
 }
 \value{
 html table

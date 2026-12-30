@@ -4,10 +4,14 @@
 \alias{closed_overall_saes_by_relatedness}
 \title{Overall serious adverse events by relatedness closed}
 \usage{
-closed_overall_saes_by_relatedness(analytic)
+closed_overall_saes_by_relatedness(analytic, five_levels = FALSE)
 }
 \arguments{
 \item{analytic}{analytic data set that must include study_id, treatment_arm, sae_data}
+
+\item{five_levels}{defaults to FALSE, which shows the medical monitor's seven levels. TRUE groups them into
+Definitely, Probably, Possibly, Unlikely (possibly not and probably not related) and Unrelated (definitely not
+related), and keeps Unable to Determine and Not Yet Assessed as their own rows}
 }
 \value{
 html table
