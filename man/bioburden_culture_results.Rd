@@ -4,11 +4,16 @@
 \alias{bioburden_culture_results}
 \title{Wound bioburden at definitive closure}
 \usage{
-bioburden_culture_results(analytic)
+bioburden_culture_results(analytic, pathogen_categories = FALSE)
 }
 \arguments{
 \item{analytic}{analytic dataset with study_id, enrolled, dwc_culture_result,
 dwc_culture_num_organisms}
+
+\item{pathogen_categories}{defaults to FALSE. TRUE adds rows for the pathogen
+category of each positive culture (gram-positive only, gram-negative only, both,
+not classified) and for any gram-positive and any gram-negative organism.
+Needs dwc_culture_any_gram_positive and dwc_culture_any_gram_negative}
 }
 \value{
 html table
@@ -17,7 +22,7 @@ html table
 Open (pooled) table of the culture result for the study tissue sample taken
 at definitive wound closure, among enrolled participants: Positive (with the
 number of organisms detected: 1, 2, 3 or more), Negative, Not tested and
-Missing. N (% of enrolled). Built for the SEXTANT SAP (section 10.4).
+Missing. N (\% of enrolled). Built for the SEXTANT SAP (section 10.4).
 }
 \examples{
 \dontrun{

@@ -6310,13 +6310,16 @@ overall_complications <- function(analytic, relatedness = TRUE, WB = NULL, break
 #' treatment, as events [participants]. Events the medical monitor has not assessed are counted as Not Yet Assessed.
 #'
 #' @param analytic analytic data set that must include study_id, sae_data
+#' @param five_levels defaults to FALSE, which shows the medical monitor's seven levels. TRUE groups them into
+#' Definitely, Probably, Possibly, Unlikely (possibly not and probably not related) and Unrelated (definitely not
+#' related), and keeps Unable to Determine and Not Yet Assessed as their own rows
 #'
 #' @return html table
 #' @export
 #'
 #' @examples
 #' overall_saes_by_relatedness("Replace with Analytic Tibble")
-overall_saes_by_relatedness <- function(analytic){
+overall_saes_by_relatedness <- function(analytic, five_levels = FALSE){
   analytic <- if_needed_generate_example_data(
     analytic,
     example_constructs = "sae_data",
@@ -6332,10 +6335,20 @@ overall_saes_by_relatedness <- function(analytic){
                                        "sae_dt_event", "age", "sae_relatedness_injury", "sae_relatedness_treatment",
                                        "sae_outcome", "sae_describe"),
                     row_sep = ";new_row: ", col_sep = "\\|") %>%
-    mutate(relatedness_val = ifelse(sae_relatedness_treatment %in% rel_levels, sae_relatedness_treatment, "Not Yet Assessed"),
-           relatedness_val = factor(relatedness_val, levels = rel_levels))
+    mutate(relatedness_val = ifelse(sae_relatedness_treatment %in% rel_levels, sae_relatedness_treatment, "Not Yet Assessed"))
+  
+  if (five_levels) {
+    rel_levels <- c("Definitely Related", "Probably Related", "Possibly Related", "Unlikely Related", "Unrelated",
+                    "Unable to Determine", "Not Yet Assessed")
+    sae_df <- sae_df %>%
+      mutate(relatedness_val = case_when(
+        relatedness_val %in% c("Possibly Not Related", "Probably Not Related") ~ "Unlikely Related",
+        relatedness_val == "Definitely Not Related" ~ "Unrelated",
+        TRUE ~ relatedness_val))
+  }
   
   final_table <- sae_df %>%
+    mutate(relatedness_val = factor(relatedness_val, levels = rel_levels)) %>%
     group_by(relatedness_val, .drop = FALSE) %>%
     summarise(N = n(), PTs = n_distinct(study_id), .groups = "drop") %>%
     transmute(`Relatedness to Treatment (per Medical Monitor)` = as.character(relatedness_val),
@@ -9509,6 +9522,10 @@ expected_and_completed_assessments <- function(analytic, expected = "three_d_cam
 #'
 #' @param analytic analytic dataset with study_id, enrolled, dwc_culture_result,
 #' dwc_culture_num_organisms
+#' @param pathogen_categories defaults to FALSE. TRUE adds rows for the pathogen
+#' category of each positive culture (gram-positive only, gram-negative only, both,
+#' not classified) and for any gram-positive and any gram-negative organism.
+#' Needs dwc_culture_any_gram_positive and dwc_culture_any_gram_negative
 #'
 #' @return html table
 #' @export
@@ -9517,7 +9534,7 @@ expected_and_completed_assessments <- function(analytic, expected = "three_d_cam
 #' \dontrun{
 #' bioburden_culture_results(analytic)
 #' }
-bioburden_culture_results <- function(analytic) {
+bioburden_culture_results <- function(analytic, pathogen_categories = FALSE) {
   bioburden_rows <- function(df) {
     n_org <- suppressWarnings(as.numeric(df$dwc_culture_num_organisms))
     pos <- df$dwc_culture_result == "Positive"
@@ -9537,12 +9554,114 @@ bioburden_culture_results <- function(analytic) {
   df <- analytic %>% filter(enrolled)
   tot <- nrow(df)
 
-  out <- bioburden_rows(df) %>%
+  rows <- bioburden_rows(df)
+  if (pathogen_categories) {
+    df <- df %>%
+      mutate(gram_positive = as.logical(dwc_culture_any_gram_positive),
+             gram_negative = as.logical(dwc_culture_any_gram_negative),
+             pathogen_category = case_when(
+               !(dwc_culture_result %in% "Positive") ~ NA_character_,
+               gram_positive & gram_negative ~ "Gram-positive and gram-negative",
+               gram_positive & !gram_negative ~ "Gram-positive only",
+               !gram_positive & gram_negative ~ "Gram-negative only",
+               TRUE ~ "Not classified"))
+    category_labels <- c("Gram-positive only", "Gram-negative only", "Gram-positive and gram-negative",
+                         "Not classified")
+    rows <- bind_rows(rows, tibble(
+      label = c("Pathogen category of positive cultures", category_labels,
+                "Any gram-positive organism", "Any gram-negative organism"),
+      n = c(NA, vapply(category_labels, function(l) sum(df$pathogen_category %in% l), numeric(1)),
+            sum(df$gram_positive %in% TRUE), sum(df$gram_negative %in% TRUE))))
+  }
+
+  out <- rows %>%
     transmute(`Culture at Definitive Closure` = label,
-              `N (% Enrolled)` = format_count_percent(n, tot))
+              `N (% Enrolled)` = ifelse(is.na(n), "", format_count_percent(n, tot)))
 
   table <- kable(out, format = "html", align = "l") %>%
     kable_styling("striped", full_width = FALSE, position = "left") %>%
-    add_indent(2:4)
+    add_indent(if (pathogen_categories) c(2:4, 9:12) else 2:4)
+  return(table)
+}
+
+
+#' Kaplan-Meier probability of an outcome, pooled
+#'
+#' @description
+#' Open (pooled) table of the Kaplan-Meier probability of the outcome by
+#' outcome_length, with a 95% confidence interval (log-log), among all enrolled
+#' participants and, optionally, within the levels of subgroups. No treatment
+#' assignment is used and no tests are shown. Uses the same event coding as
+#' closed_survival_analysis_kaplan_meier(): type "event" = 1, "check" = 0, and
+#' zero-day events are dropped when remove_zero_day_events is TRUE. For the
+#' versions by arm see closed_survival_analysis_kaplan_meier and
+#' closed_subgroup_interaction_table. Built for the SEXTANT SAP (sections 10.3 and 11).
+#'
+#' @param analytic analytic dataset with study_id, enrolled, the type and days
+#' constructs and any subgroup constructs
+#' @param type_construct outcome type construct ("event" / "check")
+#' @param days_construct days-to-outcome construct
+#' @param outcome_length follow-up window in days
+#' @param outcome_label label for the outcome
+#' @param subgroups defaults to NULL. A named list of subgroups, each a list with
+#' construct and levels (a named list of the construct values in each level), in
+#' the format closed_subgroup_interaction_table() takes
+#' @param remove_zero_day_events drop events on day 0 (default TRUE)
+#'
+#' @return html table
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' kaplan_meier_probability_table(analytic, "deep_ssi_primary_type", "deep_ssi_primary_days", 182, "Deep SSI")
+#' }
+kaplan_meier_probability_table <- function(analytic, type_construct, days_construct, outcome_length,
+                                           outcome_label = "Outcome", subgroups = NULL,
+                                           remove_zero_day_events = TRUE) {
+  df <- analytic %>%
+    filter(enrolled) %>%
+    mutate(km_type = .data[[type_construct]],
+           km_days = as.numeric(.data[[days_construct]]),
+           km_event = case_when(km_type == "event" ~ 1, km_type == "check" ~ 0, TRUE ~ NA_real_))
+  if (remove_zero_day_events) {
+    df <- df %>% filter(!(km_event == 1 & km_days == 0))
+  }
+
+  km_row <- function(sub, label) {
+    used <- sub %>% filter(!is.na(km_event), !is.na(km_days))
+    cell <- "Not estimable"
+    if (nrow(used) > 0) {
+      fit <- survival::survfit(survival::Surv(km_days, km_event) ~ 1, data = used, conf.type = "log-log")
+      at <- summary(fit, times = outcome_length, extend = TRUE)
+      # 1 - survival, so the limits swap ends. With no events there is no interval.
+      cell <- if (at$surv == 1 || is.na(at$lower) || is.na(at$upper)) {
+        sprintf("%.1f", 100 * (1 - at$surv))
+      } else {
+        sprintf("%.1f (%.1f, %.1f)", 100 * (1 - at$surv), 100 * (1 - at$upper), 100 * (1 - at$lower))
+      }
+    }
+    tibble(label = label, n = nrow(sub),
+           events = sum(used$km_event == 1 & used$km_days <= outcome_length), estimate = cell)
+  }
+
+  if (is.null(subgroups)) {
+    out <- km_row(df, "All enrolled participants")
+    index_vec <- NULL
+  } else {
+    out <- bind_rows(lapply(subgroups, function(s) {
+      bind_rows(lapply(names(s$levels), function(l) {
+        km_row(df %>% filter(as.character(.data[[s$construct]]) %in% s$levels[[l]]), l)
+      }))
+    }))
+    index_vec <- setNames(vapply(subgroups, function(s) length(s$levels), numeric(1)), names(subgroups))
+  }
+  colnames(out) <- c(" ", "n", paste(outcome_label, "events"),
+                     sprintf("Probability of %s by day %d, %% (95%% CI)", outcome_label, as.integer(outcome_length)))
+
+  table <- kable(out, format = "html", align = "l") %>%
+    kable_styling("striped", full_width = FALSE, position = "left")
+  if (!is.null(index_vec)) {
+    table <- table %>% pack_rows(index = index_vec, label_row_css = "text-align:left")
+  }
   return(table)
 }

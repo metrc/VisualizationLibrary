@@ -5010,7 +5010,7 @@ closed_overall_complications <- function(analytic, relatedness=TRUE, WB=NULL, br
 #' @examples
 #' closed_overall_saes_by_relatedness("Replace with Analytic Tibble")
 closed_overall_saes_by_relatedness <- function(analytic, five_levels = FALSE){
-  confirm_stability_of_related_visual('overall_saes_by_relatedness', 'dacfd92c7b47abc44afac3cdde06a5e9')
+  confirm_stability_of_related_visual('overall_saes_by_relatedness', '16d02e11ee0959ff8073b91a742607b0')
   
   analytic <- if_needed_generate_example_data(
     analytic,
@@ -8652,7 +8652,7 @@ closed_qualitative_review_summary <- function(analytic, review_construct = "appe
 #' closed_bioburden_culture_results(analytic)
 #' }
 closed_bioburden_culture_results <- function(analytic, pathogen_categories = FALSE) {
-  confirm_stability_of_related_visual('bioburden_culture_results', 'e877395ee2a100b2a8d8e011ae486cb1')
+  confirm_stability_of_related_visual('bioburden_culture_results', '66a6a2fcf57409a1697660941794fbf8')
 
   format_p <- function(p) {
     ifelse(is.na(p), "", ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)))

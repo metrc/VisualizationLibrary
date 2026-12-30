@@ -3039,3 +3039,95 @@ trajectory_figure <- function(analytic, readings_construct = "durometer_readings
   d <- td$data %>% mutate(treatment_arm = "All participants")
   trajectory_plot(d, td$ylab, "Open display: pooled participants, no treatment assignment used")
 }
+
+#' Kaplan-Meier curve, pooled
+#'
+#' @description
+#' Open (pooled) version of closed_kaplan_meier_curve(): one curve of the
+#' cumulative probability of the outcome among all enrolled participants from day
+#' 0 to outcome_length, with a shaded 95% confidence interval and a number-at-risk
+#' row below it. No treatment assignment is used and no test is shown. Same event
+#' coding: type "event" = 1, "check" = 0, anything else dropped; events after
+#' outcome_length are censored there, and zero-day events are dropped when
+#' remove_zero_day_events is TRUE. Built for the SEXTANT SAP (section 10.3).
+#'
+#' @param analytic analytic dataset with study_id, enrolled and the type and days
+#' constructs
+#' @param type_construct outcome type construct ("event" / "check")
+#' @param days_construct days-to-outcome construct
+#' @param outcome_length follow-up window in days
+#' @param outcome_label label for the y-axis
+#' @param remove_zero_day_events drop events on day 0 (default TRUE)
+#' @param risk_times days at which to show the number at risk
+#'
+#' @return An HTML img tag with the figure embedded as a data URI
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' kaplan_meier_curve(analytic, "deep_ssi_primary_type", "deep_ssi_primary_days", 182, "Deep SSI")
+#' }
+kaplan_meier_curve <- function(analytic, type_construct, days_construct, outcome_length,
+                               outcome_label = "Outcome", remove_zero_day_events = TRUE,
+                               risk_times = c(0, 30, 60, 90, 120, 150, 182)) {
+  df <- analytic %>%
+    filter(enrolled) %>%
+    transmute(type = .data[[type_construct]],
+              days = as.numeric(.data[[days_construct]])) %>%
+    mutate(outcome = case_when(type == "event" ~ 1, type == "check" ~ 0, TRUE ~ NA_real_)) %>%
+    filter(!is.na(outcome), !is.na(days))
+  if (remove_zero_day_events) {
+    df <- df %>% filter(!(outcome == 1 & days == 0))
+  }
+  df <- df %>%
+    mutate(outcome = ifelse(days > outcome_length, 0, outcome),
+           days = pmin(days, outcome_length))
+  if (nrow(df) == 0) {
+    stop("no enrolled participants have both the type and days constructs")
+  }
+
+  fit <- survival::survfit(survival::Surv(days, outcome) ~ 1, data = df, conf.type = "log-log")
+  s <- summary(fit, censored = TRUE)
+  # Before the first event the interval has no width
+  curve <- bind_rows(tibble(time = 0, surv = 1, lower = 1, upper = 1),
+                     tibble(time = s$time, surv = s$surv, lower = s$lower, upper = s$upper)) %>%
+    mutate(lower = ifelse(is.na(lower), surv, lower), upper = ifelse(is.na(upper), surv, upper))
+  # Corners of each step, so that the shaded interval follows the curve
+  band <- bind_rows(curve, curve %>% mutate(time = lead(time)) %>% filter(!is.na(time))) %>%
+    arrange(time, desc(surv))
+
+  risk_times <- risk_times[risk_times <= outcome_length]
+  at_risk <- summary(fit, times = risk_times, extend = TRUE)
+  risk <- tibble(time = at_risk$time, n = at_risk$n.risk, group = "All enrolled")
+
+  color <- "#17365D"
+  p_curve <- ggplot2::ggplot(curve, ggplot2::aes(x = time, y = 1 - surv)) +
+    ggplot2::geom_ribbon(data = band, ggplot2::aes(ymin = 1 - upper, ymax = 1 - lower), fill = color, alpha = 0.15) +
+    ggplot2::geom_step(linewidth = 1, color = color) +
+    ggplot2::scale_x_continuous(limits = c(0, outcome_length), breaks = risk_times) +
+    ggplot2::scale_y_continuous(labels = function(x) paste0(round(100 * x, 1), "%")) +
+    ggplot2::labs(x = "Days since definitive wound closure",
+                  y = paste("Cumulative probability of", outcome_label)) +
+    ggplot2::theme_minimal(base_family = "Helvetica", base_size = 12) +
+    ggplot2::theme(panel.grid.minor = ggplot2::element_blank())
+
+  p_risk <- ggplot2::ggplot(risk, ggplot2::aes(x = time, y = group, label = n)) +
+    ggplot2::geom_text(size = 3.6, color = color) +
+    ggplot2::scale_x_continuous(limits = c(0, outcome_length), breaks = risk_times) +
+    ggplot2::labs(x = NULL, y = NULL, title = "Number at risk") +
+    ggplot2::theme_minimal(base_family = "Helvetica", base_size = 11) +
+    ggplot2::theme(panel.grid = ggplot2::element_blank(), axis.text.x = ggplot2::element_blank(),
+                   plot.title = ggplot2::element_text(size = 11))
+
+  fig_path <- tempfile(fileext = ".png")
+  grDevices::png(fig_path, width = 9.5, height = 5.9, units = "in", res = 150, bg = "white")
+  grid::grid.newpage()
+  grid::pushViewport(grid::viewport(layout = grid::grid.layout(2, 1, heights = grid::unit(c(4.9, 1), "in"))))
+  print(p_curve, vp = grid::viewport(layout.pos.row = 1, layout.pos.col = 1))
+  print(p_risk, vp = grid::viewport(layout.pos.row = 2, layout.pos.col = 1))
+  grDevices::dev.off()
+  img_tag <- sprintf('<img src="data:image/png;base64,%s" style="max-width:100%%" alt="Kaplan-Meier curve, all enrolled participants"/>',
+                     base64enc::base64encode(fig_path))
+  file.remove(fig_path)
+  return(img_tag)
+}
