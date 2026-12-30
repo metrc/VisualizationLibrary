@@ -37,7 +37,8 @@ outcome_length, with a 95\% confidence interval (log-log), among all enrolled
 participants and, optionally, within the levels of subgroups. No treatment
 assignment is used and no tests are shown. Uses the same event coding as
 closed_survival_analysis_kaplan_meier(): type "event" = 1, "check" = 0, and
-zero-day events are dropped when remove_zero_day_events is TRUE. For the
+zero-day events are dropped when remove_zero_day_events is TRUE. n is the
+number analyzed: participants with no type or no days are left out. For the
 versions by arm see closed_survival_analysis_kaplan_meier and
 closed_subgroup_interaction_table. Built for the SEXTANT SAP (sections 10.3 and 11).
 }

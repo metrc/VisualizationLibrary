@@ -18,7 +18,8 @@ closed_survival_analysis_kaplan_meier(
   cumulative_incidence = FALSE,
   ratio = FALSE,
   round_p = FALSE,
-  control_arm = "Group B"
+  control_arm = "Group B",
+  analyzed_n = FALSE
 )
 }
 \arguments{
@@ -47,6 +48,9 @@ closed_survival_analysis_kaplan_meier(
 \item{round_p}{defaults to FALSE. TRUE shows the hazard ratio to 2 decimals and its p value to 3 (or <0.001)}
 
 \item{control_arm}{treatment_arm value coded 0, defaults to "Group B"; the other arm is coded 1}
+
+\item{analyzed_n}{defaults to FALSE, which prints every participant kept by the filters as n. TRUE prints the number the
+model used, leaving out participants with no outcome type or no days. The estimates are the same either way}
 }
 \value{
 An HTML table.

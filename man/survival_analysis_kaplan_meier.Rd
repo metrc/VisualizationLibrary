@@ -14,7 +14,8 @@ survival_analysis_kaplan_meier(
   non_inferiority = FALSE,
   hazard_ratio = FALSE,
   arm_labels = c(`0` = "Control", `1` = "Treatment"),
-  outcome_label = "Outcome"
+  outcome_label = "Outcome",
+  analyzed_n = FALSE
 )
 }
 \arguments{
@@ -35,6 +36,9 @@ survival_analysis_kaplan_meier(
 \item{arm_labels}{named chr vec, c("0" = "Early Weight bearing","1" = "Restricted Weight bearing")}
 
 \item{pre_filter_construct}{defaults to NULL but can be used to filter the participants using the name or names of other columns of the analytic dataset}
+
+\item{analyzed_n}{defaults to FALSE, which prints every participant kept by the filters as n. TRUE prints the number the
+model used, leaving out participants with no outcome type or no days. The estimates are the same either way}
 }
 \value{
 An HTML table.

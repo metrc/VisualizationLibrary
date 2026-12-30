@@ -4542,6 +4542,8 @@ closed_promis_stats_by_time <- function(analytic){
 #' @param ratio defaults to FALSE. TRUE adds the ratio of the two estimates shown (1 over 0) with a two-sided 95 percent CI from the delta method on the log scale
 #' @param round_p defaults to FALSE. TRUE shows the hazard ratio to 2 decimals and its p value to 3 (or <0.001)
 #' @param control_arm treatment_arm value coded 0, defaults to "Group B"; the other arm is coded 1
+#' @param analyzed_n defaults to FALSE, which prints every participant kept by the filters as n. TRUE prints the number the
+#' model used, leaving out participants with no outcome type or no days. The estimates are the same either way
 #'
 #' @return An HTML table.
 #' @export
@@ -4549,8 +4551,8 @@ closed_promis_stats_by_time <- function(analytic){
 #' @examples
 #' closed_survival_analysis_kaplan_meier("Replace with Analytic Tibble")
 #' 
-closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days_construct, outcome_length, pre_filter_constructs=NULL, remove_zero_day_events=TRUE, non_inferiority=FALSE, hazard_ratio=FALSE, arm_labels = c(`0` = "Control", `1` = "Treatment"), outcome_label="Outcome", cumulative_incidence=FALSE, ratio=FALSE, round_p=FALSE, control_arm="Group B"){
-  confirm_stability_of_related_visual('survival_analysis_kaplan_meier', 'eebac2c7d5b5aaa31945191e4b40e628')
+closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days_construct, outcome_length, pre_filter_constructs=NULL, remove_zero_day_events=TRUE, non_inferiority=FALSE, hazard_ratio=FALSE, arm_labels = c(`0` = "Control", `1` = "Treatment"), outcome_label="Outcome", cumulative_incidence=FALSE, ratio=FALSE, round_p=FALSE, control_arm="Group B", analyzed_n=FALSE){
+  confirm_stability_of_related_visual('survival_analysis_kaplan_meier', '8597355f4d5d4a0b0f3efd8529f16c12')
   other_arm <- setdiff(unique(stats::na.omit(analytic$treatment_arm[analytic$enrolled %in% TRUE])), control_arm)
   if (length(other_arm) > 1) {
     stop(sprintf("expected one treatment_arm besides control_arm \"%s\", found %d (%s)",
@@ -4603,6 +4605,9 @@ closed_survival_analysis_kaplan_meier <- function(analytic, type_construct, days
   arm_code <- as.integer(sub(".*=", "", summary_fit$strata))
   
   # Sample size straight from the data
+  if (analyzed_n) {
+    df <- df %>% filter(!is.na(outcome), !is.na(days))
+  }
   n_counts <- df %>% count(trt)         # tibble: trt | n
   
   est <- tibble(

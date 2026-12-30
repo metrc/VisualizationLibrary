@@ -5856,6 +5856,8 @@ promis_stats_by_time <- function(analytic){
 #' @param non_inferiority defaults to FALSE lowers confidence interval on difference to 90 percent
 #' @param hazard_ratio adds a coxph hazard ratio and p value
 #' @param arm_labels named chr vec, c("0" = "Early Weight bearing","1" = "Restricted Weight bearing")
+#' @param analyzed_n defaults to FALSE, which prints every participant kept by the filters as n. TRUE prints the number the
+#' model used, leaving out participants with no outcome type or no days. The estimates are the same either way
 #'
 #' @return An HTML table.
 #' @export
@@ -5863,7 +5865,7 @@ promis_stats_by_time <- function(analytic){
 #' @examples
 #' survival_analysis_kaplan_meier("Replace with Analytic Tibble")
 #' 
-survival_analysis_kaplan_meier <- function(analytic, type_construct, days_construct, outcome_length, pre_filter_constructs=NULL, remove_zero_day_events=TRUE, non_inferiority=FALSE, hazard_ratio=FALSE, arm_labels = c(`0` = "Control", `1` = "Treatment"), outcome_label="Outcome"){
+survival_analysis_kaplan_meier <- function(analytic, type_construct, days_construct, outcome_length, pre_filter_constructs=NULL, remove_zero_day_events=TRUE, non_inferiority=FALSE, hazard_ratio=FALSE, arm_labels = c(`0` = "Control", `1` = "Treatment"), outcome_label="Outcome", analyzed_n=FALSE){
   # ── Prep data ───────────────────────────────────────────────────────────
   df <- analytic %>%
     filter(enrolled == 1) %>%
@@ -5907,6 +5909,9 @@ survival_analysis_kaplan_meier <- function(analytic, type_construct, days_constr
   arm_code <- as.integer(sub(".*=", "", summary_fit$strata))
   
   # Sample size straight from the data
+  if (analyzed_n) {
+    df <- df %>% filter(!is.na(outcome), !is.na(days))
+  }
   n_counts <- df %>% count(trt)         # tibble: trt | n
   
   est <- tibble(
@@ -9593,7 +9598,8 @@ bioburden_culture_results <- function(analytic, pathogen_categories = FALSE) {
 #' participants and, optionally, within the levels of subgroups. No treatment
 #' assignment is used and no tests are shown. Uses the same event coding as
 #' closed_survival_analysis_kaplan_meier(): type "event" = 1, "check" = 0, and
-#' zero-day events are dropped when remove_zero_day_events is TRUE. For the
+#' zero-day events are dropped when remove_zero_day_events is TRUE. n is the
+#' number analyzed: participants with no type or no days are left out. For the
 #' versions by arm see closed_survival_analysis_kaplan_meier and
 #' closed_subgroup_interaction_table. Built for the SEXTANT SAP (sections 10.3 and 11).
 #'
@@ -9640,7 +9646,7 @@ kaplan_meier_probability_table <- function(analytic, type_construct, days_constr
         sprintf("%.1f (%.1f, %.1f)", 100 * (1 - at$surv), 100 * (1 - at$upper), 100 * (1 - at$lower))
       }
     }
-    tibble(label = label, n = nrow(sub),
+    tibble(label = label, n = nrow(used),
            events = sum(used$km_event == 1 & used$km_days <= outcome_length), estimate = cell)
   }
 
